@@ -10,6 +10,21 @@ import { Badge, Button, Card, CountList, ErrorPanel, Field, inputClass, Spinner,
 import { DEFAULT_FORM, type DatasetForm, datasetConfig, validateDatasetForm } from "../lib/datasetForm";
 import { useDatasets, useLatestJob, useSettings, useSources } from "../lib/queries";
 
+// Split presets for the dataset sizes FlipTuned targets (100–500 approved pairs and up). A larger
+// test share gives the evaluation more items to judge, at the cost of training examples.
+const SPLIT_PRESETS = [
+  { id: "small", label: "Small (100–250 pairs): 70 / 10 / 20", train: 0.7, valid: 0.1, test: 0.2 },
+  { id: "medium", label: "Medium (250–500 pairs): 75 / 10 / 15", train: 0.75, valid: 0.1, test: 0.15 },
+  { id: "large", label: "Large (500+ pairs): 80 / 10 / 10", train: 0.8, valid: 0.1, test: 0.1 },
+] as const;
+const STANDARD_MIN_TEST = 50;
+
+function presetOf(form: DatasetForm): string {
+  const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  const match = SPLIT_PRESETS.find((p) => same(p.train, form.train) && same(p.valid, form.valid) && same(p.test, form.test));
+  return match?.id ?? "custom";
+}
+
 export function Dataset() {
   const datasets = useDatasets();
   const [selected, setSelected] = useState<string | null>(null);
@@ -41,6 +56,25 @@ export function Dataset() {
   );
 }
 
+function SplitEstimate({ approved, train, valid, test }: { approved: number; train: number; valid: number; test: number }) {
+  if (approved === 0) return <p className="text-sm">No approved records yet: approve some on the Review screen first.</p>;
+  const nTest = Math.round(approved * test);
+  return (
+    <div className="text-sm" aria-live="polite">
+      <p>
+        About {Math.round(approved * train)} train · {Math.round(approved * valid)} valid · {nTest} test from {approved} approved
+        records (groups keep related records together, so the real counts can differ a little).
+      </p>
+      {nTest < STANDARD_MIN_TEST && (
+        <p className="text-amber-700 dark:text-amber-300">
+          Fewer than {STANDARD_MIN_TEST} test examples: the standard evaluation will say "inconclusive". The "small dataset" evidence
+          level (Evaluation) needs 20.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
   const settings = useSettings();
   const sources = useSources();
@@ -58,6 +92,20 @@ function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
   const client = useQueryClient();
   const errors = validateDatasetForm(form);
   const shownErrors = submitted ? errors : {};
+  const approved = useQuery({
+    queryKey: ["approved-count", form.sources],
+    queryFn: () =>
+      unwrap(
+        api.POST("/api/records/search", {
+          body: {
+            filter: { statuses: ["approved"], sources: form.sources, only_duplicates: false, include_source_blocks: false },
+            limit: 1,
+            offset: 0,
+          },
+        }),
+      ),
+  });
+  const preset = presetOf(form);
   const trainable = (models.data?.models ?? []).filter((m) => m.trainable);
   const set = <K extends keyof DatasetForm>(field: K, value: DatasetForm[K]) => setForm((f) => ({ ...f, [field]: value }));
 
@@ -122,6 +170,28 @@ function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
             </select>
           </Field>
         </div>
+        <Field
+          label="Dataset size"
+          htmlFor="ds-preset"
+          hint="Fills the split below. A bigger test share gives the evaluation more to judge, but leaves fewer examples to train on."
+        >
+          <select
+            id="ds-preset"
+            className={inputClass}
+            value={preset}
+            onChange={(e) => {
+              const chosen = SPLIT_PRESETS.find((p) => p.id === e.target.value);
+              if (chosen) setForm((f) => ({ ...f, train: chosen.train, valid: chosen.valid, test: chosen.test }));
+            }}
+          >
+            {SPLIT_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+            <option value="custom">Custom</option>
+          </select>
+        </Field>
         <fieldset className="grid gap-3 md:grid-cols-5">
           <legend className="mb-1 text-sm font-medium">Split (shares of groups)</legend>
           {(["train", "valid", "test"] as const).map((part) => (
@@ -160,6 +230,9 @@ function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
           <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
             {shownErrors.split}
           </p>
+        )}
+        {approved.data && !errors.train && !errors.valid && !errors.test && (
+          <SplitEstimate approved={approved.data.total} train={form.train} valid={form.valid} test={form.test} />
         )}
         <div className="flex flex-wrap gap-4 text-sm">
           <label className="flex items-center gap-2">

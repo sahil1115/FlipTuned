@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.2.1"
+    "version": "0.3.0"
   },
   "paths": {
     "/api/doctor": {
@@ -4970,6 +4970,17 @@
             "type": "array",
             "title": "Turns",
             "description": "The conversation: alternating user/assistant turns ending with a user turn."
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplyOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How to decode this reply. Empty = greedy (same as evaluation)."
           }
         },
         "type": "object",
@@ -5511,6 +5522,51 @@
           "candidate_qa"
         ],
         "title": "RecordType"
+      },
+      "ReplyOptions": {
+        "properties": {
+          "decoding": {
+            "type": "string",
+            "enum": [
+              "greedy",
+              "sampling"
+            ],
+            "title": "Decoding",
+            "description": "'greedy' (exact, same as evaluation) or 'sampling' (varied replies).",
+            "default": "greedy"
+          },
+          "temperature": {
+            "type": "number",
+            "maximum": 2.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Temperature",
+            "description": "Sampling only. Higher gives more varied replies.",
+            "default": 0.7
+          },
+          "top_p": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Top P",
+            "description": "Sampling only. Keep the likeliest tokens up to this share.",
+            "default": 0.9
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed",
+            "description": "Sampling only. The same seed repeats the same reply."
+          }
+        },
+        "type": "object",
+        "title": "ReplyOptions",
+        "description": "How one chat reply is decoded. Greedy is the default and what evaluation measured."
       },
       "ResumeBody": {
         "properties": {
@@ -6750,6 +6806,12 @@
               "inconclusive"
             ],
             "title": "Verdict"
+          },
+          "evidence_level": {
+            "type": "string",
+            "title": "Evidence Level",
+            "description": "standard, small_dataset (weaker evidence) or custom.",
+            "default": "standard"
           },
           "reasons": {
             "items": {

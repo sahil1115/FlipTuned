@@ -112,6 +112,37 @@ def sft_config_kwargs(
     }
 
 
+def use_one_gpu(args: Any) -> None:
+    """Train on GPU 0 only, also on machines with several GPUs (e.g. Kaggle's "T4 x2").
+
+    With more than one GPU visible to one process, Transformers wraps the model in
+    ``nn.DataParallel``, which TRL's SFTTrainer refuses with a ValueError (found on the Kaggle T4
+    run, 2026-12-01). ``_setup_devices`` is cached, so after it has run, ``_n_gpu = 1`` sticks;
+    Transformers' Trainer sets ``args._n_gpu = 1`` the same way for model-parallel models.
+    """
+    _ = args.device  # runs _setup_devices (cached), which sets _n_gpu from the visible GPUs
+    if args.n_gpu > 1:
+        args._n_gpu = 1
+
+
+def trainable_in_fp32(model: Any) -> int:
+    """Keep the trainable (LoRA) weights in fp32; the frozen base stays half precision or 4-bit.
+
+    Mixed precision expects fp32 trainable weights: with fp16 training the gradient scaler can't
+    unscale half-precision gradients (bf16: NotImplementedError; fp16: ValueError). Found on the
+    Kaggle T4 run (2026-12-01), where the Qwen models' stored dtype (bf16) reached the adapter.
+    Returns how many tensors were cast.
+    """
+    import torch
+
+    cast = 0
+    for param in model.parameters():
+        if param.requires_grad and param.dtype in (torch.float16, torch.bfloat16):
+            param.data = param.data.float()
+            cast += 1
+    return cast
+
+
 def lora_config_kwargs(config: Any, training: Any) -> dict[str, Any]:
     modules = training.hf_peft.target_modules
     return {
@@ -204,7 +235,11 @@ class HfPeftBackend(TrainingBackend):
         elif precision is Precision.QLORA_4BIT:
             from transformers import BitsAndBytesConfig
 
-            compute = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            compute = (
+                torch.bfloat16
+                if torch.cuda.is_bf16_supported(including_emulation=False)
+                else torch.float16
+            )
             kwargs["quantization_config"] = BitsAndBytesConfig(
                 load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=compute
             )
@@ -276,7 +311,8 @@ class HfPeftBackend(TrainingBackend):
             dtype, merged_precision = torch.float32, Precision.FP32
         else:
             bf16 = precision is Precision.BF16 or (
-                precision is Precision.QLORA_4BIT and torch.cuda.is_bf16_supported()
+                precision is Precision.QLORA_4BIT
+                and torch.cuda.is_bf16_supported(including_emulation=False)
             )
             dtype = torch.bfloat16 if bf16 else torch.float16
             merged_precision = Precision.BF16 if bf16 else Precision.FP16
@@ -325,6 +361,12 @@ class HfPeftBackend(TrainingBackend):
             "top_k": None,
             "pad_token_id": loaded.tokenizer.pad_token_id,
         }
+        if config.decoding == "sampling":  # chat only; evaluation and export stay greedy
+            settings.update(do_sample=True, temperature=config.temperature, top_p=config.top_p)
+            if config.seed is not None:
+                from transformers import set_seed
+
+                set_seed(config.seed)
         return encoded, settings
 
     def generate(
@@ -432,7 +474,7 @@ class HfPeftBackend(TrainingBackend):
         training, selection, run_dir = spec.training, spec.selection, spec.run_dir
         cuda = selection.device == "cuda"
         precision = Precision(selection.precision)
-        bf16_ok = bool(cuda and torch.cuda.is_bf16_supported())
+        bf16_ok = bool(cuda and torch.cuda.is_bf16_supported(including_emulation=False))
         args_kwargs = sft_config_kwargs(
             training, selection, run_dir / CHECKPOINTS_DIR, bf16_supported=bf16_ok
         )
@@ -472,9 +514,11 @@ class HfPeftBackend(TrainingBackend):
         train_rows = [prompt_completion_row(m, kwargs) for m in _read_messages(spec, "train")]
         valid_rows = [prompt_completion_row(m, kwargs) for m in _read_messages(spec, "valid")]
         callback = _make_callback(TrainerCallback, hooks, cuda)
+        sft_args = SFTConfig(**args_kwargs)
+        use_one_gpu(sft_args)
         trainer = SFTTrainer(
             model=model,
-            args=SFTConfig(**args_kwargs),
+            args=sft_args,
             train_dataset=Dataset.from_list(train_rows),
             eval_dataset=Dataset.from_list(valid_rows),
             processing_class=tokenizer,
@@ -485,6 +529,8 @@ class HfPeftBackend(TrainingBackend):
         from transformers.trainer_callback import PrinterCallback
 
         trainer.remove_callback(PrinterCallback)
+        if cuda:
+            trainable_in_fp32(trainer.model)  # before train() builds the optimizer
         resume_from = latest_checkpoint(run_dir) if spec.resume else None
         trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)
 

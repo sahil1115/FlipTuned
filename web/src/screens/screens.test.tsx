@@ -25,6 +25,7 @@ const BASE_ROUTES = {
     models: [{ id: "tiny-qwen2", display_name: "Tiny", params_b: 0.001, trainable: true, test_only: true }],
     estimate_note: "",
   },
+  "POST /api/records/search": { total: 200, offset: 0, items: [], by_status: { approved: 200 } },
 };
 
 beforeEach(() => {
@@ -60,7 +61,7 @@ describe("Dataset build form", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Build dataset" }));
     expect(await screen.findByText("Give the dataset a name.")).toBeInTheDocument();
     expect(screen.getByText(/Choose the model/)).toBeInTheDocument();
-    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+    expect(calls.filter((c) => c.method === "POST" && c.url === "/api/datasets")).toEqual([]);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((c) => c.headers.get("X-FlipTuned-Token") === "t0ken")).toBe(true);
   });
@@ -84,6 +85,29 @@ describe("Dataset build form", () => {
     expect(screen.getByText("What to do: Fix the name.")).toBeInTheDocument();
     expect(JSON.parse(String(posted))).toMatchObject({ config: { name: "fixtures", model_catalog_id: "tiny-qwen2" } });
     expect(container.querySelector("[role=alert]")).not.toBeNull();
+  });
+
+  it("fills the split from a dataset-size preset and estimates the counts", async () => {
+    const calls = mockServer(BASE_ROUTES);
+    wrap(<Dataset />);
+    const preset = await screen.findByLabelText("Dataset size");
+    expect(preset).toHaveValue("large");
+    expect(await screen.findByText(/About 160 train · 20 valid · 20 test from 200 approved/)).toBeInTheDocument();
+    expect(screen.getByText(/standard evaluation will say "inconclusive"/)).toBeInTheDocument();
+
+    await userEvent.selectOptions(preset, "small");
+    expect(screen.getByLabelText("train")).toHaveValue(0.7);
+    expect(screen.getByLabelText("valid")).toHaveValue(0.1);
+    expect(screen.getByLabelText("test")).toHaveValue(0.2);
+    expect(screen.getByText(/About 140 train · 20 valid · 40 test from 200 approved/)).toBeInTheDocument();
+
+    const test = screen.getByLabelText("test");
+    await userEvent.clear(test);
+    await userEvent.type(test, "0.25");
+    expect(preset).toHaveValue("custom");
+
+    const search = calls.find((c) => c.url === "/api/records/search");
+    expect(JSON.parse(search?.body ?? "{}")).toMatchObject({ filter: { statuses: ["approved"] }, limit: 1 });
   });
 });
 

@@ -99,6 +99,24 @@ correctness, and never affects the verdict.
 Every criterion is evaluated and reported, including those that didn't decide the verdict.
 Falling training loss never counts as success.
 
+### Evidence levels
+
+With 100–250 approved pairs the test set holds 20–50 items, so the standard thresholds can't be
+met. You choose how much evidence a verdict needs (`evidence_level` in the evaluate config, or
+**Evidence level** on the Evaluation screen):
+
+| Level | `min_test_items` | `min_non_tied_pairs` | Use for |
+|---|---|---|---|
+| `standard` (default) | 50 | 20 | 500+ pairs, or a test share that gives 50+ items |
+| `small_dataset` | 20 | 10 | 100–250 pairs; **weaker evidence** |
+| `custom` | your `acceptance` values | your `acceptance` values | your own thresholds |
+
+Every other criterion is the same at each level. The sign-test alpha stays 0.05, so with 10
+decisive reviews the fine-tuned model still needs at least 9 wins. `report.md`, `metrics.json`,
+`verdict.json` and the Results screen show the level. For anything but `standard`, the report adds
+that the verdict is weaker evidence. A config without `evidence_level` (from before levels
+existed) is `custom` when its thresholds differ from the standard ones, otherwise `standard`.
+
 ## Re-using a test set
 
 If any test items were already in an earlier evaluation, the report and the verdict say how many

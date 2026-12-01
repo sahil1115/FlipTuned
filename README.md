@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.2.1** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.3.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -232,6 +232,20 @@ uv run fliptuned models list --home ./.dev-home
 | `qwen3.5-2b` | 2.27B | Apache-2.0 | |
 | `tiny-qwen2` | 0.002B | none stated | test-only; shown in developer mode |
 
+All catalog models are public (Apache-2.0) and need no Hugging Face account. A starting point per
+machine, from the catalog's training-memory estimates (`models list` shows how they fit yours):
+
+| Your machine | Start with | Estimated training memory |
+|---|---|---|
+| Laptop without a usable GPU, 8–16 GB RAM | `qwen2.5-coder-0.5b` or `qwen3-0.6b` | 3.0 / 3.5 GB (CPU, fp32) |
+| Apple Silicon, 8 GB | `qwen2.5-coder-0.5b` or `qwen2.5-coder-1.5b` | 1.5 / 3.0 GB (MLX, 4-bit) |
+| Apple Silicon, 16 GB or more | `qwen3-1.7b` or `qwen3.5-2b` | 3.5 / 4.0 GB (MLX, 4-bit) |
+| NVIDIA, 6–8 GB | `qwen2.5-coder-1.5b` | 5.0 GB fp16, 3.0 GB QLoRA 4-bit |
+| NVIDIA, 12–16 GB (a T4 included) | `qwen3-1.7b` or `qwen3.5-2b` | 6.0 / 6.5 GB (fp16) |
+
+GPUs without native bf16 (T4, GTX 16-series, RTX 20-series) train in fp16; `precision: auto`
+picks it.
+
 `models list` (and the Models screen) shows, per model, the backends this machine has a version for,
 the download size, whether it's downloaded, whether its chat template passed the prefix test, and
 `fits` / `tight` / `won't fit` from the catalog's **estimate** of peak training memory. Start with the
@@ -355,16 +369,24 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.2.1 (2026-11-18):
+Results for v0.3.0 (2026-12-01):
 
-| Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux / Windows, NVIDIA (`hf_peft` CUDA) |
+| Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 460 passed, 2 skipped (symlinks need Developer Mode) | not run | not run |
-| `pytest -m tiny` | 15 passed (CPU training → cancel → resume → evaluate → chat → merge, plus the UI flows marked `tiny`) | not run | not run |
-| `pytest -m "mlx or cuda or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped: no Apple Silicon / no GPU) | not run | not run |
-| Web lint / Vitest / build | passed / 67 passed / passed | not run | not run |
+| `pytest` (offline suite) | 469 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
+| `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
+| `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
+| Web lint / Vitest / build | passed / 71 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
+
+Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
+`docs/kaggle.md`): `qwen2.5-coder-0.5b` with `precision: auto` (QLoRA 4-bit, because bitsandbytes
+was installed) trained 28 updates in 82 s, peak GPU memory 0.95 GB; `qwen2.5-coder-1.5b` with QLoRA
+4-bit trained 28 updates in 105 s, peak 2.0 GB. Chat and the merged export (with its before/after
+check) passed. Evaluation was still running when the check's 6-minute step limit stopped it: 27 of
+50 answers, about 13 s per answer of up to 512 tokens with the 4-bit model.
 
 No browser request in the E2E runs left `127.0.0.1`.
 
@@ -376,6 +398,20 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.3.0** (2026-12-01): laptops of every kind, small datasets, and a verified NVIDIA path.
+  - NVIDIA: verified on a Kaggle T4 (CUDA tests, QLoRA fine-tuning of 0.5B and 1.5B models, chat,
+    merged export). GPUs without native bf16 (T4, GTX 16, RTX 20) now train in fp16 instead of
+    emulated bf16; machines with several GPUs train on GPU 0 instead of failing; LoRA weights are
+    kept in fp32 under fp16 mixed precision. `scripts/kaggle_t4_check.py` and `docs/kaggle.md` run
+    the same check on a free Kaggle T4 with synthetic data only.
+  - Datasets of 100–500 pairs: dataset size presets (70/10/20, 75/10/15, 80/10/10) with a live
+    estimate of the train/valid/test counts, and `configs/dataset-small.sample.yaml`.
+  - Evaluation: an evidence level, `standard` (50 test items, 20 decisive reviews) or
+    `small_dataset` (20 and 10, labelled as weaker evidence in the report and the UI).
+  - Chat: replies are Exact (greedy, the default, same as evaluation) or Varied (sampling with
+    temperature, top-p and seed), in the UI, the CLI (`chat --sampling`) and the API. Evaluation and
+    export stay greedy.
+  - Docs: model recommendations per machine.
 - **v0.2.1** (2026-11-18): documentation. The README, UI guide, evaluation, privacy and
   troubleshooting guides now describe the v0.2.0 changes (chat Stop and cut-off notice, new dataset
   warnings, the `max_seq_length` preflight check, the Wilson interval and word overlap, forced

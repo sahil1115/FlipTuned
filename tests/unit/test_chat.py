@@ -25,7 +25,7 @@ from fliptuned.services import chat
 from fliptuned.services import jobs as jobs_service
 from fliptuned.services.datasets import BuildDatasetRequest, build_dataset
 from fliptuned.services.jobs import JobFailedError
-from fliptuned.training.backends.base import ContextTooLongError
+from fliptuned.training.backends.base import ContextTooLongError, GenerationConfig
 from tests.helpers.pipeline import SAMPLE_DATASET, ingest_samples, use_fake_tokenizer
 from tests.helpers.runs import FakeBackend, make_run
 
@@ -159,6 +159,63 @@ def test_finish_reason_reaches_the_client(
     assert "".join(session.reply(turns)) == "cut off"
     assert session.last_finish_reason == "length"
     session.close()
+
+
+def test_reply_decoding_is_chosen_per_message(
+    home: Path, fake: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert GenerationConfig().decoding == "greedy"  # evaluation and export build it like this
+    run_id = make_run(home)
+    session = _start(home, run_id)
+    configs: list[GenerationConfig] = []
+
+    def record(loaded, messages, config):
+        configs.append(config)
+        yield "ok"
+
+    monkeypatch.setattr(fake, "stream", record)
+    turns = [{"role": "user", "content": "Hi?"}]
+    list(session.reply(turns))
+    sampled = chat.ReplyOptions(decoding="sampling", temperature=1.2, top_p=0.8, seed=7)
+    list(session.reply(turns, sampled))
+    list(session.reply(turns, chat.ReplyOptions()))
+    assert [c.decoding for c in configs] == ["greedy", "sampling", "greedy"]
+    assert (configs[1].temperature, configs[1].top_p, configs[1].seed) == (1.2, 0.8, 7)
+    assert all(c.max_new_tokens == 512 for c in configs)  # the session's limit still applies
+
+    data = json.loads(
+        (job_dir(AppPaths(home), session.job_id) / chat.SESSION_FILE).read_text("utf-8")
+    )
+    with socket.create_connection(("127.0.0.1", data["port"]), timeout=10) as conn:
+        bad = {"decoding": "sampling", "temperature": 99}
+        payload = {"token": data["token"], "op": "generate", "turns": turns, "generation": bad}
+        conn.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        answer = json.loads(conn.makefile("r", encoding="utf-8").readline())
+    assert answer == {"type": "error", "message": "Invalid reply settings."}
+    assert len(configs) == 3  # the refused request never reached the model
+    session.close()
+
+
+def test_cli_chat_sampling_flag(
+    home: Path, fake: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = make_run(home)
+    configs: list[GenerationConfig] = []
+
+    def record(loaded, messages, config):
+        configs.append(config)
+        yield "ok"
+
+    monkeypatch.setattr(fake, "stream", record)
+    args = ["chat", "--run", run_id, "--prompt", "hi", "--home", str(home)]
+    sampled = runner.invoke(app, [*args, "--sampling", "--temperature", "0.5", "--seed", "3"])
+    assert sampled.exit_code == 0, sampled.output
+    assert "differ from what the evaluation measured" in sampled.output
+    assert runner.invoke(app, args).exit_code == 0
+    assert [(c.decoding, c.temperature, c.seed) for c in configs] == [
+        ("sampling", 0.5, 3),
+        ("greedy", 0.7, None),
+    ]
 
 
 def test_chat_never_opens_data_files(home: Path, fake: FakeBackend, file_access) -> None:

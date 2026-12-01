@@ -181,7 +181,8 @@ def probe_torch() -> TorchInfo:
         info.cuda_available = bool(torch.cuda.is_available())
         if info.cuda_available:
             info.device_name = torch.cuda.get_device_name(0)
-            info.bf16_supported = bool(torch.cuda.is_bf16_supported())
+            # native bf16 only (compute capability 8+); emulation is slow
+            info.bf16_supported = bool(torch.cuda.is_bf16_supported(including_emulation=False))
     except Exception as exc:  # noqa: BLE001 - a broken install must not crash doctor
         info.error = f"{type(exc).__name__}: {exc}"[:300]
     return info

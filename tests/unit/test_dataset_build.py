@@ -199,10 +199,18 @@ def test_seq_length_quarantine_and_truncation(home: Path, tmp_path: Path) -> Non
     assert sum(r.truncated for r in read_index(Path(truncating.path))) == 1
 
 
+def test_small_dataset_sample_config_is_valid() -> None:
+    path = Path(__file__).resolve().parents[2] / "configs" / "dataset-small.sample.yaml"
+    config = load_config(path, DatasetConfig)
+    assert (config.split.train, config.split.valid, config.split.test) == (0.7, 0.1, 0.2)
+
+
 def test_size_warnings_and_manifest(home: Path) -> None:
     result = _build(home)
     codes = {w.code for w in result.warnings}
     assert {"small_train_set", "small_test_set"} <= codes
+    small_test = next(w for w in result.warnings if w.code == "small_test_set")
+    assert "evidence level" in small_test.message and "larger test share" in small_test.message
     manifest = json.loads((Path(result.path) / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["model"]["catalog_id"] == "tiny-qwen2"
     assert manifest["counts"] == result.counts.model_dump()

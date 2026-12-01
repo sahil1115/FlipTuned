@@ -51,6 +51,7 @@ const SCORE = {
   evaluation_id: "ev_1",
   run_id: "run_1",
   verdict: "inconclusive" as const,
+  evidence_level: "standard",
   reasons: ["Fewer than 50 test items (2)."],
   criteria: [
     {
@@ -177,6 +178,33 @@ describe("Verdict", () => {
     expect(within(screen.getByRole("table", { name: "Results by category" })).getByText("python")).toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "Limitations" })).getByText("The test set is small.")).toBeInTheDocument();
     expect(screen.getByText("2", { selector: "dd" })).toBeInTheDocument(); // test-set size
+    expect(screen.getByText("Evidence level: standard")).toBeInTheDocument();
+    expect(screen.queryByText(/weaker evidence/)).toBeNull();
+  });
+
+  it("labels a small-dataset verdict as weaker evidence", () => {
+    wrap(<Verdict result={{ ...SCORE, evidence_level: "small_dataset" }} />);
+    expect(screen.getByText("Evidence level: small dataset")).toBeInTheDocument();
+    expect(screen.getByText(/treat this verdict as weaker evidence/)).toBeInTheDocument();
+  });
+});
+
+describe("Evaluation start", () => {
+  it("sends the chosen evidence level", async () => {
+    window.location.hash = "#/evaluation?run=run_1";
+    let started: unknown = null;
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/runs/run_1/evaluations": [],
+      "POST /api/runs/run_1/evaluations": (_u: URL, body: string) => {
+        started = JSON.parse(body);
+        return { body: { evaluation_id: "ev_2", run_id: "run_1", job: { id: "job_2" } } };
+      },
+    });
+    wrap(<Evaluation />);
+    await userEvent.selectOptions(await screen.findByLabelText("Evidence level"), "small_dataset");
+    await userEvent.click(screen.getByRole("button", { name: "Start an evaluation" }));
+    await waitFor(() => expect(started).toMatchObject({ config: { evidence_level: "small_dataset" } }));
   });
 });
 
@@ -217,8 +245,52 @@ describe("Chat", () => {
     const conversation = screen.getByRole("list", { name: "Conversation" });
     expect(conversation).toHaveAttribute("aria-live", "polite");
     await waitFor(() => expect(conversation).toHaveAttribute("aria-busy", "false"));
-    expect(sent).toEqual({ turns: [{ role: "user", content: "Hi?" }] });
+    expect(sent).toEqual({ turns: [{ role: "user", content: "Hi?" }], generation: { decoding: "greedy" } });
     expect(screen.getByRole("note")).toBeInTheDocument(); // the banner stays
+  });
+
+  it("sends varied (sampling) replies when chosen", async () => {
+    window.location.hash = "#/chat?run=run_1";
+    let sent: { generation?: Record<string, unknown> } | null = null;
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/jobs": { jobs: [], model_lock_holder: null, reconciled: [] },
+      "POST /api/chat/sessions": {
+        run_id: "run_1",
+        model: "tiny-qwen2",
+        base: false,
+        backend: "hf_peft",
+        device: "cpu",
+        precision: "fp32",
+        idle_timeout_s: 600,
+        job: { id: "job_c" },
+      },
+      "GET /api/jobs/job_c/events": () => ({
+        sse: 'event: chat\ndata: {"seq": 3, "type": "chat", "state": "ready"}\n\n',
+      }),
+      "GET /api/jobs/job_c": { id: "job_c", status: "running" },
+      "POST /api/chat/sessions/job_c/messages": (_u: URL, body: string) => {
+        sent = JSON.parse(body);
+        return { sse: 'event: delta\ndata: {"text": "Hi"}\n\nevent: done\ndata: {}\n\n' };
+      },
+    });
+    wrap(<Chat />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load the model and chat" }));
+    const input = await screen.findByLabelText("Message");
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(screen.getByLabelText("Replies")).toHaveValue("greedy");
+    await userEvent.selectOptions(screen.getByLabelText("Replies"), "sampling");
+    expect(screen.getByText("Varied replies differ from what the evaluation measured.")).toBeInTheDocument();
+    const temperature = screen.getByLabelText("Temperature");
+    await userEvent.clear(temperature);
+    await userEvent.type(temperature, "5");
+    expect(screen.getByText("Use a number above 0, at most 2.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await userEvent.clear(temperature);
+    await userEvent.type(temperature, "1.1");
+    await userEvent.type(input, "Hi?{Enter}");
+    expect(await screen.findByText("Hi")).toBeInTheDocument();
+    expect(sent).toMatchObject({ generation: { decoding: "sampling", temperature: 1.1, top_p: 0.9 } });
   });
 
   it("says when a reply was cut off", async () => {
@@ -289,7 +361,7 @@ describe("Chat", () => {
     await waitFor(() => expect(input).toHaveValue("Hi?"));
     await userEvent.type(input, "{Enter}");
     expect(await screen.findByText("Hello")).toBeInTheDocument();
-    expect(bodies[1]).toEqual({ turns: [{ role: "user", content: "Hi?" }] });
+    expect(bodies[1]).toEqual({ turns: [{ role: "user", content: "Hi?" }], generation: { decoding: "greedy" } });
   });
 
   it("stops a reply on request", async () => {

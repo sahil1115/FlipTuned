@@ -296,7 +296,9 @@ def _warnings(plan: DatasetPlan, sizes: Counter[str], config: DatasetConfig) -> 
                 code="small_test_set",
                 message=(
                     f"Only {n_test} test examples (fewer than {t.min_test_examples_conclusive}). "
-                    "The evaluation verdict will be 'inconclusive'."
+                    "With the standard evidence level the verdict will be 'inconclusive'. "
+                    "Choose a larger test share, or use the 'small dataset' evidence level "
+                    "when you evaluate."
                 ),
             )
         )

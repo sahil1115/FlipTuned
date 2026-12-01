@@ -25,9 +25,9 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from fliptuned.config.app_home import AppPaths, resolve_app_home
 from fliptuned.errors import FlipTunedError, NotAvailableError
@@ -72,6 +72,27 @@ class ChatRequest(BaseModel):
     )
     max_new_tokens: int = Field(default=512, ge=1, le=8192, description="Longest reply, in tokens.")
     allow_download: bool = Field(default=False, description="Download model files if missing.")
+
+
+class ReplyOptions(BaseModel):
+    """How one chat reply is decoded. Greedy is the default and what evaluation measured."""
+
+    decoding: Literal["greedy", "sampling"] = Field(
+        default="greedy",
+        description="'greedy' (exact, same as evaluation) or 'sampling' (varied replies).",
+    )
+    temperature: float = Field(
+        default=0.7, gt=0, le=2, description="Sampling only. Higher gives more varied replies."
+    )
+    top_p: float = Field(
+        default=0.9,
+        gt=0,
+        le=1,
+        description="Sampling only. Keep the likeliest tokens up to this share.",
+    )
+    seed: int | None = Field(
+        default=None, description="Sampling only. The same seed repeats the same reply."
+    )
 
 
 class ChatInfo(BaseModel):
@@ -167,11 +188,17 @@ class ChatSession:
         conn.sendall((json.dumps({"token": token, **payload}) + "\n").encode("utf-8"))
         return conn
 
-    def reply(self, turns: list[dict[str, str]]) -> Iterator[str]:
-        """Stream the model's reply to ``turns`` (alternating user/assistant, ending with user)."""
+    def reply(
+        self, turns: list[dict[str, str]], options: ReplyOptions | None = None
+    ) -> Iterator[str]:
+        """Stream the model's reply to ``turns`` (alternating user/assistant, ending with user).
+        ``options`` picks greedy (default) or sampling for this reply only."""
         validate_turns(turns)
         self.last_finish_reason = None
-        conn = self._request({"op": "generate", "turns": turns})
+        payload: dict[str, Any] = {"op": "generate", "turns": turns}
+        if options is not None:
+            payload["generation"] = options.model_dump(mode="json")
+        conn = self._request(payload)
         conn.settimeout(None)  # generation can take a while on CPU
         with conn, conn.makefile("r", encoding="utf-8", newline="\n") as lines:
             for line in lines:
@@ -336,10 +363,17 @@ def serve_chat(ctx: JobContext) -> dict[str, Any]:
                     with contextlib.suppress(OSError):
                         _send(conn, {"type": "error", "message": f"Invalid conversation: {exc}."})
                     continue
+                try:
+                    options = ReplyOptions.model_validate(request.get("generation") or {})
+                except ValidationError:
+                    with contextlib.suppress(OSError):
+                        _send(conn, {"type": "error", "message": "Invalid reply settings."})
+                    continue
+                reply_config = generation.model_copy(update=options.model_dump())
                 requests += 1
                 try:
                     for piece in reply_stream(
-                        backend, loaded, run.system_prompt, turns, generation
+                        backend, loaded, run.system_prompt, turns, reply_config
                     ):
                         _send(conn, {"type": "delta", "text": piece})
                     _send(

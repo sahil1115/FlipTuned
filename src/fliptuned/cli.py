@@ -1055,9 +1055,9 @@ def _finish_training(start, home: str | None, *, detach: bool, as_json: bool, ve
 # --------------------------------------------------------------------------- chat
 
 
-def _print_reply(session, turns: list[dict[str, str]]) -> str:
+def _print_reply(session, turns: list[dict[str, str]], options=None) -> str:
     pieces = []
-    for piece in session.reply(turns):
+    for piece in session.reply(turns, options):
         pieces.append(piece)
         typer.echo(piece, nl=False)
         sys.stdout.flush()
@@ -1082,12 +1082,48 @@ def chat(
     allow_download: Annotated[
         bool, typer.Option("--allow-download", help="Download the model files if missing.")
     ] = False,
+    sampling: Annotated[
+        bool,
+        typer.Option(
+            "--sampling",
+            help="Sample instead of greedy (chat only; evaluation always uses greedy).",
+        ),
+    ] = False,
+    temperature: Annotated[
+        float,
+        typer.Option(
+            "--temperature", min=0.01, max=2.0, help="With --sampling: higher varies more."
+        ),
+    ] = 0.7,
+    top_p: Annotated[
+        float,
+        typer.Option(
+            "--top-p",
+            min=0.01,
+            max=1.0,
+            help="With --sampling: keep the likeliest tokens up to this share.",
+        ),
+    ] = 0.9,
+    seed: Annotated[
+        int | None,
+        typer.Option(
+            "--seed",
+            help="With --sampling: the same seed repeats the same reply.",
+            show_default=False,
+        ),
+    ] = None,
     home: HomeOption = None,
     verbose: VerboseOption = False,
 ) -> None:
     """Chat with a run's model. Model weights only: no document retrieval, and nothing is logged."""
     request = chat_service.ChatRequest(
         home=home, run_id=run, base=base, allow_download=allow_download
+    )
+    options = chat_service.ReplyOptions(
+        decoding="sampling" if sampling else "greedy",
+        temperature=temperature,
+        top_p=top_p,
+        seed=seed,
     )
     session = _call(lambda: chat_service.start_chat(request, detach=False), verbose)
     info = session.info
@@ -1098,10 +1134,17 @@ def chat(
             err=True,
         )
         typer.echo("Model weights only: no document retrieval. Nothing is logged.", err=True)
+        if sampling:
+            typer.echo(
+                f"Replies are sampled (temperature {temperature:g}, top-p {top_p:g}); they differ "
+                "from what the evaluation measured.",
+                err=True,
+            )
         typer.echo("Loading the model...", err=True)
         _call(session.wait_ready, verbose)
         if prompt is not None:
-            _call(lambda: _print_reply(session, [{"role": "user", "content": prompt}]), verbose)
+            question = [{"role": "user", "content": prompt}]
+            _call(lambda: _print_reply(session, question, options), verbose)
             return
         minutes = info.idle_timeout_s / 60
         typer.echo(
@@ -1125,7 +1168,7 @@ def chat(
                 continue
             turns.append({"role": "user", "content": line})
             typer.echo("model> ", nl=False)
-            answer = _call(lambda turns=turns: _print_reply(session, turns), verbose)
+            answer = _call(lambda turns=turns: _print_reply(session, turns, options), verbose)
             turns.append({"role": "assistant", "content": answer})
     finally:
         session.close()

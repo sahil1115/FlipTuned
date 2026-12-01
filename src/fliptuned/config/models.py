@@ -7,7 +7,7 @@ Field descriptions are written for non-experts: the web UI shows them next to ea
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -495,9 +495,25 @@ class GenerationOptions(StrictModel):
     )
 
 
+# Thresholds each evidence level sets (decided 2026-12-01 for datasets of 100–500 pairs). Alpha
+# stays 0.05 at every level, so 10 decisive reviews still need at least 9 wins.
+EVIDENCE_LEVELS: dict[str, dict[str, int]] = {
+    "standard": {"min_test_items": 50, "min_non_tied_pairs": 20},
+    "small_dataset": {"min_test_items": 20, "min_non_tied_pairs": 10},
+}
+
+
 class EvaluateConfig(StrictModel):
     kind: Literal["evaluate"] = Field(
         default="evaluate", description="Config type. Must be 'evaluate' for this file."
+    )
+    evidence_level: Literal["standard", "small_dataset", "custom"] = Field(
+        default="standard",
+        description=(
+            "How much evidence a verdict needs. 'standard': 50 test items and 20 decisive reviews. "
+            "'small_dataset': 20 and 10, for 100–250 pairs; weaker evidence. 'custom': the "
+            "values under 'acceptance'."
+        ),
     )
     acceptance: AcceptanceCriteria = Field(
         default_factory=AcceptanceCriteria, description="Rules for the accept/reject verdict."
@@ -513,6 +529,24 @@ class EvaluateConfig(StrictModel):
     review_seed: int = Field(
         default=1234, description="Seed for the hidden A/B order in blind review."
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_evidence_level(cls, data: Any) -> Any:
+        """A named level sets its thresholds. Configs saved before levels existed have no
+        ``evidence_level``: they keep their acceptance values ('custom' when they differ)."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        acceptance = dict(data.get("acceptance") or {})
+        level = data.get("evidence_level")
+        if level is None:
+            standard = EVIDENCE_LEVELS["standard"]
+            differs = any(k in acceptance and acceptance[k] != v for k, v in standard.items())
+            level = data["evidence_level"] = "custom" if differs else "standard"
+        if level in EVIDENCE_LEVELS:
+            data["acceptance"] = {**acceptance, **EVIDENCE_LEVELS[level]}
+        return data
 
 
 # --------------------------------------------------------------------------- export

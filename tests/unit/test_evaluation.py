@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 from fliptuned.cli import app
 from fliptuned.config.app_home import AppPaths
-from fliptuned.config.models import AcceptanceCriteria, Backend
+from fliptuned.config.models import AcceptanceCriteria, Backend, EvaluateConfig
 from fliptuned.errors import ConfigError, FlipTunedError, NotAvailableError
 from fliptuned.evaluation.blinding import draw_a_model, parse_judgement, unblind
 from fliptuned.evaluation.checks import (
@@ -315,6 +315,36 @@ def test_verdict_branches(overrides: dict, verdict: str, unmet: list[str]) -> No
         ]
     assert stage_unmet == unmet
     assert len(result.reasons) == len(unmet)
+
+
+def test_evidence_levels_set_thresholds() -> None:
+    standard = EvaluateConfig()
+    assert standard.evidence_level == "standard"
+    assert (standard.acceptance.min_test_items, standard.acceptance.min_non_tied_pairs) == (50, 20)
+
+    small = EvaluateConfig.model_validate({"evidence_level": "small_dataset"})
+    assert (small.acceptance.min_test_items, small.acceptance.min_non_tied_pairs) == (20, 10)
+    assert small.acceptance.sign_test_alpha == 0.05  # still needs 9 wins of 10 decisive reviews
+
+    # a named level wins over values written under acceptance
+    named = EvaluateConfig.model_validate(
+        {"evidence_level": "standard", "acceptance": {"min_test_items": 5}}
+    )
+    assert named.acceptance.min_test_items == 50
+
+    custom = EvaluateConfig.model_validate(
+        {"evidence_level": "custom", "acceptance": {"min_test_items": 30}}
+    )
+    assert custom.acceptance.min_test_items == 30
+
+    # configs saved before evidence levels existed keep their thresholds
+    old = EvaluateConfig.model_validate({"acceptance": {"min_test_items": 10}})
+    assert old.evidence_level == "custom" and old.acceptance.min_test_items == 10
+    old_default = EvaluateConfig.model_validate({"acceptance": {"min_test_items": 50}})
+    assert old_default.evidence_level == "standard"
+    # round trip through the stored JSON keeps the level and values
+    again = EvaluateConfig.model_validate(small.model_dump(mode="json"))
+    assert again == small
 
 
 def test_verdict_reports_every_input() -> None:
@@ -628,6 +658,9 @@ def test_review_sheet_import_and_scoring(home: Path, fake: FakeBackend, tmp_path
     report_text = (Path(score.eval_dir) / "report.md").read_text(encoding="utf-8")
     assert "Word overlap with the approved answers" in report_text
     assert metrics["judgements_by_origin"] == {"csv": 12}
+    # small_config lowers the thresholds without naming a level, so it is 'custom'
+    assert score.evidence_level == metrics["evidence_level"] == "custom"
+    assert "Evidence level: custom" in report_text and "weaker evidence" in report_text
 
     with pytest.raises(ConfigError, match="not run"):
         evaluation.import_review_sheet(

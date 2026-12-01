@@ -9,7 +9,7 @@ import { followJob, readSse } from "../api/sse";
 import { useReportError } from "../App";
 import { CodeText } from "../components/CodeText";
 import { RunPicker } from "../components/RunPicker";
-import { Button, Card, ErrorPanel, inputClass, Spinner } from "../components/ui";
+import { Button, Card, ErrorPanel, Field, inputClass, Spinner } from "../components/ui";
 import { useJobs } from "../lib/queries";
 import { routeHref, routeParams } from "../lib/route";
 
@@ -105,6 +105,12 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [cutOff, setCutOff] = useState(false);
+  const [decoding, setDecoding] = useState<"greedy" | "sampling">("greedy");
+  const [temperature, setTemperature] = useState("0.7");
+  const [topP, setTopP] = useState("0.9");
+  const temperatureError =
+    decoding === "sampling" && !(Number(temperature) > 0 && Number(temperature) <= 2) ? "Use a number above 0, at most 2." : null;
+  const topPError = decoding === "sampling" && !(Number(topP) > 0 && Number(topP) <= 1) ? "Use a number above 0, at most 1." : null;
   const client = useQueryClient();
   const minutes = Math.round((session.idle_timeout_s / 60) * 10) / 10;
   const box = useRef<HTMLOListElement>(null);
@@ -147,7 +153,9 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
 
   async function send() {
     const text = draft.trim();
-    if (!text || sending || phase !== "ready") return;
+    if (!text || sending || phase !== "ready" || temperatureError || topPError) return;
+    const generation =
+      decoding === "sampling" ? { decoding, temperature: Number(temperature), top_p: Number(topP) } : { decoding };
     const before = turns;
     const history: Turn[] = [...before, { role: "user", content: text }];
     setTurns([...history, { role: "assistant", content: "" }]);
@@ -162,7 +170,7 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
       const response = await rawFetch(`/api/chat/sessions/${encodeURIComponent(jobId)}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: history }),
+        body: JSON.stringify({ turns: history, generation }),
         signal: controller.signal,
       });
       await readSse(response, (event) => {
@@ -274,8 +282,40 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
               }
             }}
           />
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Replies" htmlFor="chat-decoding" hint="Exact replies repeat; varied ones differ each time.">
+              <select
+                id="chat-decoding"
+                className={inputClass}
+                value={decoding}
+                onChange={(e) => setDecoding(e.target.value as "greedy" | "sampling")}
+              >
+                <option value="greedy">Exact (greedy, same as evaluation)</option>
+                <option value="sampling">Varied (sampling)</option>
+              </select>
+            </Field>
+            {decoding === "sampling" && (
+              <>
+                <Field label="Temperature" htmlFor="chat-temperature" hint="Higher varies more (0–2)." error={temperatureError}>
+                  <input
+                    id="chat-temperature"
+                    className={`${inputClass} w-24`}
+                    inputMode="decimal"
+                    value={temperature}
+                    onChange={(e) => setTemperature(e.target.value.trim())}
+                  />
+                </Field>
+                <Field label="Top-p" htmlFor="chat-top-p" hint="Share of likely words kept (0–1)." error={topPError}>
+                  <input id="chat-top-p" className={`${inputClass} w-24`} inputMode="decimal" value={topP} onChange={(e) => setTopP(e.target.value.trim())} />
+                </Field>
+              </>
+            )}
+          </div>
+          {decoding === "sampling" && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">Varied replies differ from what the evaluation measured.</p>
+          )}
           <div className="flex items-center gap-2">
-            <Button type="submit" disabled={phase !== "ready" || sending || !draft.trim()}>
+            <Button type="submit" disabled={phase !== "ready" || sending || !draft.trim() || !!temperatureError || !!topPError}>
               {sending ? "Answering…" : "Send"}
             </Button>
             {sending && (

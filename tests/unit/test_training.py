@@ -236,7 +236,12 @@ def test_preflight_without_a_dataset(tmp_path: Path) -> None:
 
 
 def test_dry_run_cli_and_refused_start(built_home: Path) -> None:
-    sample = str(SAMPLE_TRAIN)
+    cpu = built_home.parent / "cpu.yaml"  # the CPU path on every machine, GPU or not
+    cpu.write_text(
+        SAMPLE_TRAIN.read_text(encoding="utf-8").replace("device: auto", "device: cpu"),
+        encoding="utf-8",
+    )
+    sample = str(cpu)
     dry = runner.invoke(app, ["train", "--config", sample, "--dry-run", "--home", str(built_home)])
     assert dry.exit_code == 0 and "ready to train" in dry.output and "[warn] cpu_time" in dry.output
     bad = built_home.parent / "bad.yaml"

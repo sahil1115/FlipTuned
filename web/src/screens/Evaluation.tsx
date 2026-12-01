@@ -49,13 +49,18 @@ function Evaluations({ runId, selected }: { runId: string; selected: string | nu
   });
   const [limit, setLimit] = useState("");
   const [allowDownload, setAllowDownload] = useState(false);
+  const [evidenceLevel, setEvidenceLevel] = useState<"standard" | "small_dataset">("standard");
   const limitError = limit && !(Number.isInteger(Number(limit)) && Number(limit) >= 1) ? "Use a whole number of 1 or more." : null;
   const start = useMutation({
     mutationFn: () =>
       unwrap(
         api.POST("/api/runs/{run_id}/evaluations", {
           params: { path: { run_id: runId } },
-          body: { limit: limit ? Number(limit) : null, allow_download: allowDownload },
+          body: {
+            limit: limit ? Number(limit) : null,
+            allow_download: allowDownload,
+            config: { evidence_level: evidenceLevel },
+          },
         }),
       ),
     onSuccess: (started) => {
@@ -77,10 +82,25 @@ function Evaluations({ runId, selected }: { runId: string; selected: string | nu
           <Field
             label="Only the first N test items (optional)"
             htmlFor="ev-limit"
-            hint="For a quick check. Below 50 items the verdict is 'inconclusive'."
+            hint="For a quick check. Fewer items than the evidence level needs give 'inconclusive'."
             error={limitError}
           >
             <input id="ev-limit" className={`${inputClass} w-40`} inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value.trim())} />
+          </Field>
+          <Field
+            label="Evidence level"
+            htmlFor="ev-level"
+            hint="How much evidence a verdict needs. Use 'Small dataset' for 100–250 approved pairs."
+          >
+            <select
+              id="ev-level"
+              className={inputClass}
+              value={evidenceLevel}
+              onChange={(e) => setEvidenceLevel(e.target.value as "standard" | "small_dataset")}
+            >
+              <option value="standard">Standard (50 test items, 20 decisive reviews)</option>
+              <option value="small_dataset">Small dataset (20 test items, 10 decisive reviews; weaker evidence)</option>
+            </select>
           </Field>
           <label className="flex items-center gap-2 pb-6">
             <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
@@ -350,7 +370,14 @@ export function Verdict({ result }: { result: Schemas["ScoreResult"] }) {
           <span className="text-lg">
             <Badge tone={VERDICT_TONE[result.verdict]}>{result.verdict}</Badge>
           </span>
+          <span>Evidence level: {result.evidence_level.replace("_", " ")}</span>
         </div>
+        {result.evidence_level !== "standard" && (
+          <p className="text-amber-700 dark:text-amber-300">
+            Thresholds are lower than the standard level (50 test items, 20 decisive reviews); treat this verdict as weaker
+            evidence.
+          </p>
+        )}
         {result.reasons.length > 0 && (
           <ul className="list-disc space-y-1 pl-5" aria-label="Why">
             {result.reasons.map((r) => (

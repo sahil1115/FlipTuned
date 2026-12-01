@@ -178,7 +178,8 @@ def _baseline_identity(
         "backend": selection.backend.value,
         "device": selection.device,
         "precision": selection.precision,
-        "generation": generation.model_dump(),
+        # Only what greedy decoding uses, so baseline IDs stay the same as before chat sampling.
+        "generation": {"max_new_tokens": generation.max_new_tokens},
         "limit": limit,
     }
     return f"bl_{_sha(json.dumps(key, sort_keys=True))[:12]}", key
@@ -256,7 +257,7 @@ def _store_baseline(
             "template_checksum": template_checksum,
         },
         "system_prompt_sha256": manifest.system_prompt_sha256,
-        "generation": {**generation.model_dump(), "decoding": "greedy"},
+        "generation": {"max_new_tokens": generation.max_new_tokens, "decoding": "greedy"},
         "backend": selection.backend.value,
         "device": selection.device,
         "precision": selection.precision,
@@ -770,7 +771,7 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
         },
         "adapter_path": str(adapter),
         "system_prompt_sha256": manifest.system_prompt_sha256,
-        "generation": {**generation.model_dump(), "decoding": "greedy"},
+        "generation": {"max_new_tokens": generation.max_new_tokens, "decoding": "greedy"},
         "backend": selection.backend.value,
         "device": selection.device,
         "precision": selection.precision,
@@ -1136,6 +1137,9 @@ class ScoreResult(BaseModel):
     evaluation_id: str
     run_id: str
     verdict: Literal["accepted", "rejected", "inconclusive"]
+    evidence_level: str = Field(
+        default="standard", description="standard, small_dataset (weaker evidence) or custom."
+    )
     reasons: list[str]
     criteria: list[Criterion]
     test_items: int
@@ -1274,7 +1278,12 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
     scored_at = utc_now()
     _write_json(
         eval_dir / METRICS_FILE,
-        {"scored_at": scored_at, **metrics.model_dump(mode="json"), "reference_overlap": overlap},
+        {
+            "scored_at": scored_at,
+            **metrics.model_dump(mode="json"),
+            "reference_overlap": overlap,
+            "evidence_level": config.evidence_level,
+        },
     )
     _write_json(
         eval_dir / VERDICT_FILE,
@@ -1283,13 +1292,16 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
             "run_id": evaluation["run_id"],
             "scored_at": scored_at,
             **verdict.model_dump(mode="json"),
+            "evidence_level": config.evidence_level,
             "prior_exposure": exposure.model_dump(mode="json"),
             "limitations": limitations,
         },
     )
     report_path = eval_dir / REPORT_FILE
     report_path.write_bytes(
-        render_report(metrics, verdict, meta, limitations, overlap).encode("utf-8")
+        render_report(
+            metrics, verdict, meta, limitations, overlap, evidence_level=config.evidence_level
+        ).encode("utf-8")
     )
     with connect(paths.db) as conn:
         repositories.update_evaluation(
@@ -1311,6 +1323,7 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
         evaluation_id=evaluation_id,
         run_id=evaluation["run_id"],
         verdict=verdict.verdict,
+        evidence_level=config.evidence_level,
         reasons=verdict.reasons,
         criteria=verdict.criteria,
         test_items=inputs.test_items,

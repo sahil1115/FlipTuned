@@ -41,12 +41,19 @@ def win_rate_line(wins: int, losses: int) -> str:
     )
 
 
+WEAKER_EVIDENCE = (
+    "Thresholds are lower than the standard level (50 test items, 20 decisive reviews); treat "
+    "this verdict as weaker evidence."
+)
+
+
 def render_report(
     metrics: EvaluationMetrics,
     verdict: Verdict,
     meta: dict[str, Any],
     limitations: list[str],
     overlap: dict[str, float] | None = None,
+    evidence_level: str = "standard",
 ) -> str:
     m = metrics
     out = [
@@ -63,7 +70,11 @@ def render_report(
         "",
         f"## Verdict: **{verdict.verdict.upper()}**",
         "",
+        f"Evidence level: {evidence_level}",
+        "",
     ]
+    if evidence_level != "standard":
+        out += [WEAKER_EVIDENCE, ""]
     out += [f"- {r}" for r in verdict.reasons] or ["- Every criterion is met."]
     out += [
         "",

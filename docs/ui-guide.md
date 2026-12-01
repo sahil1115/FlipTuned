@@ -60,6 +60,11 @@ step of the workflow can be done here without the CLI:
 - **Model:** the model you'll train. Its tokenizer measures sequence lengths, and only models
   whose template test passed are listed.
 - **Sources:** none selected means all of them.
+- **Dataset size:** fills the split shares for your amount of data: Small (100–250 pairs,
+  70 / 10 / 20), Medium (250–500 pairs, 75 / 10 / 15) or Large (500+ pairs, 80 / 10 / 10, the
+  default). Editing a share switches it to Custom. Below the split the page estimates how many
+  train, valid and test examples your approved records give, and warns when the test set will be
+  under 50 (the standard evidence level's minimum).
 - **Split shares, seed and maximum sequence length:** each field has a hint and is checked before
   anything is sent.
 - **Download the tokenizer:** tick this if the model's tokenizer isn't on this computer yet.
@@ -146,14 +151,16 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
 - **Start an evaluation:** both the base model and the fine-tuned model answer every held-out test
   question and about 20 general coding prompts, through the run's backend, with the same system
   prompt and greedy decoding. It runs as a background job under the model lock. "Only the first N
-  test items" makes a quick check (below 50 items the verdict is "inconclusive").
+  test items" makes a quick check. **Evidence level:** Standard (50 test items, 20 decisive
+  reviews) or Small dataset (20 and 10, for 100–250 pairs; weaker evidence). Fewer items than the
+  level needs give "inconclusive".
 - **Blind review:** one pair at a time: the question, the approved answer (folded away), Answer A
   and Answer B, in random order. Press **1** (A is better), **2** (B is better) or **3** (tie), or use
   the buttons; "Previous pair" and "Next pair" let you revisit one. Judgements are saved as you go,
   so you can stop and come back. The page is never told which model wrote A or B.
 - **Or review in a spreadsheet:** fill in the evaluation's `review_sheet.csv` and upload it; it's
   scored the same way.
-- **Results:** the verdict (accepted, rejected or inconclusive) and why, every criterion with its
+- **Results:** the verdict (accepted, rejected or inconclusive), its evidence level and why, every criterion with its
   value, the threshold and whether it was met, wins/losses/ties, the sign test, the automatic-check
   and general-coding pass rates for both models, regressions, results by category, the test-set
   size, any note that test results influenced earlier data changes, and the limitations.
@@ -166,6 +173,11 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   **Load the model and chat**. Replies stream in; Enter sends, Shift+Enter adds a line. **Stop**
   ends a reply early and keeps what arrived. If a reply fails, your message goes back into the
   box to send again; if it hit the length limit, the page says it was cut off.
+- **Replies:** Exact (greedy, the default) gives the same reply each time, like the evaluation.
+  Varied (sampling) gives different replies, with Temperature (0–2, higher varies more) and Top-p
+  (0–1); the page reminds you that varied replies differ from what the evaluation measured. The
+  choice applies to each message you send. On the CLI: `chat --sampling --temperature 0.7
+  --top-p 0.9 --seed 1`.
 - The model is released after the idle timeout (Settings) without a message; the page says so, and
   you load it again to continue (the conversation starts over). **Close and release the model**
   frees it at once; closing the tab does too. If another job holds the model, the screen names it,

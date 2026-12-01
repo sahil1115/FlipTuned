@@ -134,6 +134,9 @@ class MessageBody(BaseModel):
     turns: list[dict[str, str]] = Field(
         description="The conversation: alternating user/assistant turns ending with a user turn."
     )
+    generation: chat.ReplyOptions | None = Field(
+        default=None, description="How to decode this reply. Empty = greedy (same as evaluation)."
+    )
 
 
 @router.post(
@@ -143,12 +146,18 @@ class MessageBody(BaseModel):
 )
 def send_message(job_id: str, payload: MessageBody, request: Request) -> StreamingResponse:
     session = chat.attach_session(home_of(request), job_id)
-    return StreamingResponse(_reply(session, payload.turns), media_type="text/event-stream")
+    return StreamingResponse(
+        _reply(session, payload.turns, payload.generation), media_type="text/event-stream"
+    )
 
 
-def _reply(session: chat.ChatSession, turns: list[dict[str, str]]) -> Iterator[bytes]:
+def _reply(
+    session: chat.ChatSession,
+    turns: list[dict[str, str]],
+    options: chat.ReplyOptions | None = None,
+) -> Iterator[bytes]:
     try:
-        for piece in session.reply(turns):
+        for piece in session.reply(turns, options):
             yield format_sse_event(
                 data_str=json.dumps({"text": piece}, ensure_ascii=False), event="delta"
             )

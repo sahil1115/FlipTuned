@@ -48,6 +48,14 @@ the other way round. Evaluation uses the run's backend for both models, so the c
 
   If `doctor` says "NVIDIA GPU found but PyTorch is CPU-only", run the `cuda` install command. The
   `cuda` and `cpu` extras exclude each other; `uv sync` swaps the PyTorch build.
+- GPUs without native bf16 (compute capability below 8: T4, GTX 16-series, RTX 20-series) train
+  in **fp16**. `precision: auto` picks it, because FlipTuned asks PyTorch for native bf16 support
+  only: emulated bf16 is slow.
+- FlipTuned trains, evaluates and chats on **one GPU** (GPU 0), also on machines with several
+  (for example Kaggle's "T4 x2"). LoRA's trainable weights are kept in fp32 while the frozen base
+  model stays in fp16, bf16 or 4-bit, as mixed-precision training expects.
+- No NVIDIA GPU at hand? `docs/kaggle.md` checks the NVIDIA path on a free Kaggle T4 with
+  synthetic data only.
 - Older GPUs (GTX 10-series, V100) aren't supported by CUDA 13. They could use the `cu126` build
   (driver ≥ 560) by changing the `pytorch-cu130` index URL in `pyproject.toml` to
   `https://download.pytorch.org/whl/cu126`. This path is **not run** or tested by FlipTuned.

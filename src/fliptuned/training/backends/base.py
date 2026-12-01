@@ -52,9 +52,25 @@ class ContextTooLongError(ValueError):
 
 
 class GenerationConfig(BaseModel):
-    """Always greedy, so results are repeatable."""
+    """Greedy by default (evaluation and export always use greedy); chat may sample."""
 
     max_new_tokens: int = Field(default=512, ge=1, le=8192)
+    decoding: Literal["greedy", "sampling"] = Field(
+        default="greedy",
+        description="'greedy' picks the likeliest token (repeatable); 'sampling' varies replies.",
+    )
+    temperature: float = Field(
+        default=0.7, gt=0, le=2, description="Sampling only. Higher gives more varied replies."
+    )
+    top_p: float = Field(
+        default=0.9,
+        gt=0,
+        le=1,
+        description="Sampling only. Keep the likeliest tokens up to this share.",
+    )
+    seed: int | None = Field(
+        default=None, description="Sampling only. The same seed repeats the same reply."
+    )
 
 
 class GenerationResult(BaseModel):
@@ -116,7 +132,8 @@ class TrainingBackend(ABC):
     def generate(
         self, loaded: LoadedModel, messages: Messages, config: GenerationConfig
     ) -> GenerationResult:
-        """Greedy generation of one reply to ``messages`` (which end with a user turn)."""
+        """One reply to ``messages`` (which end with a user turn); greedy unless
+        ``config.decoding`` is 'sampling'."""
 
     @abstractmethod
     def stream(

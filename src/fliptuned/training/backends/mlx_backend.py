@@ -152,8 +152,18 @@ class MlxBackend(TrainingBackend):
         from mlx_lm import stream_generate
 
         ids = prompt_ids(loaded.tokenizer, messages, loaded.template_kwargs)
+        extra = {}
+        if config.decoding == "sampling":  # chat only; evaluation and export stay greedy
+            # Names checked in the mlx-lm 0.32.2 source (sample_utils.make_sampler,
+            # generate.stream_generate -> generate_step(sampler=...)); not run on Apple Silicon.
+            import mlx.core as mx
+            from mlx_lm.sample_utils import make_sampler
+
+            if config.seed is not None:
+                mx.random.seed(config.seed)
+            extra["sampler"] = make_sampler(temp=config.temperature, top_p=config.top_p)
         return stream_generate(
-            loaded.model, loaded.tokenizer, ids, max_tokens=config.max_new_tokens
+            loaded.model, loaded.tokenizer, ids, max_tokens=config.max_new_tokens, **extra
         )
 
     def generate(

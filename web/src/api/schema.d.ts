@@ -1988,6 +1988,8 @@ export interface components {
             turns: {
                 [key: string]: string;
             }[];
+            /** @description How to decode this reply. Empty = greedy (same as evaluation). */
+            generation?: components["schemas"]["ReplyOptions"] | null;
         };
         /** MlxInfo */
         MlxInfo: {
@@ -2206,6 +2208,36 @@ export interface components {
          * @enum {string}
          */
         RecordType: "qa_pair" | "source_block" | "candidate_qa";
+        /**
+         * ReplyOptions
+         * @description How one chat reply is decoded. Greedy is the default and what evaluation measured.
+         */
+        ReplyOptions: {
+            /**
+             * Decoding
+             * @description 'greedy' (exact, same as evaluation) or 'sampling' (varied replies).
+             * @default greedy
+             * @enum {string}
+             */
+            decoding: "greedy" | "sampling";
+            /**
+             * Temperature
+             * @description Sampling only. Higher gives more varied replies.
+             * @default 0.7
+             */
+            temperature: number;
+            /**
+             * Top P
+             * @description Sampling only. Keep the likeliest tokens up to this share.
+             * @default 0.9
+             */
+            top_p: number;
+            /**
+             * Seed
+             * @description Sampling only. The same seed repeats the same reply.
+             */
+            seed?: number | null;
+        };
         /** ResumeBody */
         ResumeBody: {
             /**
@@ -2630,6 +2662,12 @@ export interface components {
              * @enum {string}
              */
             verdict: "accepted" | "rejected" | "inconclusive";
+            /**
+             * Evidence Level
+             * @description standard, small_dataset (weaker evidence) or custom.
+             * @default standard
+             */
+            evidence_level: string;
             /** Reasons */
             reasons: string[];
             /** Criteria */

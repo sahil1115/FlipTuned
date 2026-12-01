@@ -486,7 +486,8 @@ def validate_dataset(request: ValidateDatasetRequest) -> ValidateDatasetResult:
         "test_size",
         c.partitions["test"] >= min_test,
         f"{c.partitions['test']} test examples (verdict is 'inconclusive' below {min_test}).",
-        "Approve more records so the test set can support a verdict.",
+        "Approve more records or choose a larger test share, or use the 'small dataset' evidence "
+        "level when you evaluate.",
         warn=True,
     )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 from pathlib import Path
 
 import pytest
@@ -221,7 +222,8 @@ def test_uploads_are_checked(client: TestClient, home: Path) -> None:
         content=b"x" * (1024 * 1024 + 1),
     )
     assert too_big.status_code == 413
-    for name in ("run.exe", "../escape.csv", "sub\\dir.csv", "CON.csv"):
+    reserved = ["CON.csv"] if sys.platform == "win32" else []  # a device name only on Windows
+    for name in ("run.exe", "../escape.csv", "sub\\dir.csv", *reserved):
         bad = client.post("/api/sources/my-upload/uploads", params={"filename": name}, content=b"x")
         assert bad.status_code == 422, name
     # The upload folder is browsable (it's always an allowed folder)

@@ -1,0 +1,16 @@
+# Sample dataset build config for small data (about 100–250 approved Q&A pairs). A 20% test share
+# gives the evaluation 20–50 items to judge: enough for the "small dataset" evidence level (20 test
+# items), fewer than the standard level needs (50). With 250–500 pairs, 75 / 10 / 15 is a good
+# middle; from 500 pairs on, use the standard 80 / 10 / 10 (dataset.sample.yaml).
+kind: dataset
+name: small
+model_catalog_id: tiny-qwen2
+split:
+  train: 0.7
+  valid: 0.1
+  test: 0.2
+seed: 42
+max_seq_length: 1024
+thresholds:
+  min_train_examples_warn: 200
+  min_test_examples_conclusive: 50

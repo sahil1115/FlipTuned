@@ -112,8 +112,10 @@ def test_tiny_baseline_end_to_end(tmp_path: Path) -> None:
     build_dataset(
         BuildDatasetRequest(config_path=str(SAMPLE_DATASET), home=str(home), allow_download=True)
     )
-    result = run_baseline(
-        BaselineRequest(home=str(home), dataset="fixtures", limit=2, allow_download=True)
+    result = run_baseline(  # the CPU path on every machine, GPU or not
+        BaselineRequest(
+            home=str(home), dataset="fixtures", limit=2, allow_download=True, device="cpu"
+        )
     )
     assert result.items == 2 and (result.backend, result.device) == ("hf_peft", "cpu")
     assert (Path(result.path) / "results.jsonl").exists()
@@ -148,10 +150,29 @@ def test_mlx_load_generate_and_mask_offset(tmp_path: Path) -> None:
     assert offset == len(prompt_ids(loaded.tokenizer, MESSAGES[:-1], {})) < len(tokens)
 
 
+@pytest.mark.tiny
+def test_tiny_sampling_with_a_seed_repeats(tiny_cpu) -> None:
+    backend, loaded = tiny_cpu
+    config = GenerationConfig(max_new_tokens=12, decoding="sampling", temperature=1.0, seed=1)
+    first = backend.generate(loaded, MESSAGES[:-1], config)
+    second = backend.generate(loaded, MESSAGES[:-1], config)
+    assert first.completion_tokens > 0 and first.text == second.text
+    streamed = "".join(backend.stream(loaded, MESSAGES[:-1], config))
+    assert streamed == first.text
+    greedy = backend.generate(loaded, MESSAGES[:-1], GenerationConfig(max_new_tokens=12))
+    assert (
+        greedy.text
+        == backend.generate(loaded, MESSAGES[:-1], GenerationConfig(max_new_tokens=12)).text
+    )
+
+
 @pytest.mark.cuda
 def test_cuda_load_and_generate() -> None:
+    import torch
+
+    precision = "bf16" if torch.cuda.is_bf16_supported(including_emulation=False) else "fp16"
     selection = BackendSelection(
-        backend=Backend.HF_PEFT, device="cuda", precision="bf16", reason="t"
+        backend=Backend.HF_PEFT, device="cuda", precision=precision, reason="t"
     )
     backend, loaded = registry.load_model(get_entry("tiny-qwen2"), selection, allow_download=True)
     result = backend.generate(loaded, MESSAGES[:-1], GenerationConfig(max_new_tokens=8))
