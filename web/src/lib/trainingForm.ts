@@ -14,6 +14,11 @@ export interface TrainingForm {
   preset: string;
   hardware: string; // "auto" or "<backend>:<device>"
   precision: string;
+  method: "sft" | "kto" | "grpo";
+  adapter: "lora" | "dora";
+  rslora: boolean;
+  initFromRun: string; // "" = the base model (a new adapter)
+  balance: boolean; // false = the natural mix of tasks
   overrides: Record<string, string>; // field path → what the user typed
 }
 
@@ -24,6 +29,11 @@ export const NEW_FORM: TrainingForm = {
   preset: "standard",
   hardware: "auto",
   precision: "auto",
+  method: "sft",
+  adapter: "lora",
+  rslora: false,
+  initFromRun: "",
+  balance: false,
   overrides: {},
 };
 
@@ -31,7 +41,34 @@ export const NEW_FORM: TrainingForm = {
 export const EPOCHS = "training.max_epochs";
 
 /** Fields with their own controls, not rendered as generic schema fields. */
-const OWN_CONTROLS = new Set(["name", "dataset_id", "model.catalog_id", "backend", "device", "precision", "preset"]);
+const OWN_CONTROLS = new Set([
+  "name",
+  "dataset_id",
+  "model.catalog_id",
+  "backend",
+  "device",
+  "precision",
+  "preset",
+  "method",
+  "lora.variant",
+  "lora.use_rslora",
+  "init_from_run",
+  "multitask.balance",
+]);
+
+/** Advanced fields that only apply to one technique, hidden (and never sent) otherwise. */
+function hiddenByTechnique(path: string, form: TrainingForm): boolean {
+  if (path.startsWith("kto.")) return form.method !== "kto";
+  if (path.startsWith("grpo.")) return form.method !== "grpo";
+  if (path === "multitask.temperature") return !form.balance;
+  return false;
+}
+
+/** Which techniques the chosen backend can run (mlx-lm 0.32 has no rsLoRA, KTO or GRPO). */
+export function techniqueSupport(backend: string): { kto: boolean; grpo: boolean; rslora: boolean; startFrom: boolean } {
+  const peft = backend !== "mlx";
+  return { kto: peft, grpo: peft, rslora: peft, startFrom: peft };
+}
 
 /** Clearer labels than the schema's generated titles; the descriptions come from the schema. */
 export const LABELS: Record<string, string> = {
@@ -58,8 +95,8 @@ export function label(field: SchemaField): string {
 }
 
 /** Fields of the Advanced view, in schema order. */
-export function advancedFields(fields: SchemaField[]): SchemaField[] {
-  return fields.filter((f) => !OWN_CONTROLS.has(f.path) && f.path !== EPOCHS);
+export function advancedFields(fields: SchemaField[], form?: TrainingForm): SchemaField[] {
+  return fields.filter((f) => !OWN_CONTROLS.has(f.path) && f.path !== EPOCHS && !(form && hiddenByTechnique(f.path, form)));
 }
 
 export function hardwareParts(hardware: string): { backend: string; device: string } {
@@ -85,14 +122,18 @@ export function presetValue(field: SchemaField, presets: Presets | undefined, ba
 
 export type TrainingErrors = Record<string, string>;
 
-export function validateTrainingForm(form: TrainingForm, fields: SchemaField[]): TrainingErrors {
+export function validateTrainingForm(form: TrainingForm, fields: SchemaField[], backend?: string): TrainingErrors {
   const errors: TrainingErrors = {};
+  if (backend === "mlx" && (form.method !== "sft" || form.rslora || form.initFromRun)) {
+    errors.technique =
+      "This technique isn't available on Apple Silicon (MLX). Choose Supervised, or pick Transformers + PEFT under Advanced settings.";
+  }
   if (!form.name.trim()) errors.name = "Give the config a name.";
   else if (form.name.trim().length > 100) errors.name = "Keep the name under 100 characters.";
   if (!form.model) errors.model = "Choose the model to fine-tune.";
   for (const field of fields) {
     const raw = form.overrides[field.path];
-    if (raw === undefined) continue;
+    if (raw === undefined || hiddenByTechnique(field.path, form)) continue;
     const { error } = parseField(field, raw);
     if (error) errors[field.path] = error;
   }
@@ -111,9 +152,15 @@ export function trainConfig(form: TrainingForm, fields: SchemaField[]): Record<s
   if (backend !== "auto") config.backend = backend;
   if (device !== "auto") config.device = device;
   if (form.precision !== "auto") config.precision = form.precision;
+  // Techniques: only what differs from the defaults, so a default config stays as it was.
+  if (form.method !== "sft") config.method = form.method;
+  if (form.adapter === "dora") setPath(config, "lora.variant", "dora");
+  if (form.rslora) setPath(config, "lora.use_rslora", true);
+  if (form.initFromRun) config.init_from_run = form.initFromRun;
+  if (form.balance) setPath(config, "multitask.balance", "temperature");
   for (const field of fields) {
     const raw = form.overrides[field.path];
-    if (raw === undefined) continue;
+    if (raw === undefined || hiddenByTechnique(field.path, form)) continue;
     const { value, error } = parseField(field, raw);
     if (!error) setPath(config, field.path, value);
   }
@@ -135,6 +182,11 @@ export function formFromConfig(config: Record<string, unknown>, fields: SchemaFi
     preset: String(config.preset ?? "standard"),
     hardware: hardwareOf(String(config.backend ?? "auto"), String(config.device ?? "auto")),
     precision: String(config.precision ?? "auto"),
+    method: config.method === "kto" || config.method === "grpo" ? config.method : "sft",
+    adapter: getPath(config, "lora.variant") === "dora" ? "dora" : "lora",
+    rslora: getPath(config, "lora.use_rslora") === true,
+    initFromRun: typeof config.init_from_run === "string" ? config.init_from_run : "",
+    balance: getPath(config, "multitask.balance") === "temperature",
     overrides,
   };
 }

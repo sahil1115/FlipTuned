@@ -1230,6 +1230,11 @@ export interface components {
             /** Idle Timeout S */
             idle_timeout_s: number;
             job: components["schemas"]["JobInfo"];
+            /**
+             * Tasks
+             * @description Tasks this run was trained with (multi-task).
+             */
+            tasks?: string[];
         };
         /** Check */
         Check: {
@@ -2116,6 +2121,15 @@ export interface components {
             plan: {
                 [key: string]: unknown;
             };
+            /**
+             * Task Instructions
+             * @default {}
+             */
+            task_instructions: {
+                [key: string]: string;
+            };
+            /** Init Adapter */
+            init_adapter?: string | null;
         };
         /** PreflightResult */
         PreflightResult: {
@@ -2237,6 +2251,11 @@ export interface components {
              * @description Sampling only. The same seed repeats the same reply.
              */
             seed?: number | null;
+            /**
+             * Task
+             * @description Task (category) whose instruction goes before each of your messages, as in training. Empty = none.
+             */
+            task?: string | null;
         };
         /** ResumeBody */
         ResumeBody: {
@@ -2557,6 +2576,12 @@ export interface components {
             evaluations: number;
             /** Exports */
             exports: number;
+            /**
+             * Method
+             * @description sft, kto or grpo.
+             * @default sft
+             */
+            method: string;
         };
         /** RunVerdict */
         RunVerdict: {

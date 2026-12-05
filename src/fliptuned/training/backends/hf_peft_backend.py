@@ -8,6 +8,7 @@ from ``models.hub``, which handles the offline default and ``--allow-download``.
 from __future__ import annotations
 
 import json
+import random
 import time
 from collections.abc import Iterator
 from importlib import metadata
@@ -19,12 +20,13 @@ import psutil
 from pydantic import BaseModel
 
 from fliptuned.config.models import Backend, Precision
+from fliptuned.dataset.manifest import KTO_UNDESIRABLE_FILE
 from fliptuned.diagnostics.backend_select import (
     BackendOption,
     BackendSelection,
     EnvironmentProbe,
 )
-from fliptuned.errors import NotAvailableError
+from fliptuned.errors import ConfigError, NotAvailableError
 from fliptuned.models.catalog import CatalogEntry
 from fliptuned.training.backends.base import (
     ADAPTER_DIR,
@@ -41,6 +43,7 @@ from fliptuned.training.backends.base import (
     TrainSpec,
     write_adapter_marker,
 )
+from fliptuned.training.multitask import training_order
 from fliptuned.training.templates import template_checksum
 
 _PACKAGES = ("torch", "transformers", "peft", "trl", "accelerate", "bitsandbytes")
@@ -112,6 +115,106 @@ def sft_config_kwargs(
     }
 
 
+def kto_config_kwargs(
+    training: Any,
+    selection: BackendSelection,
+    output_dir: Path,
+    *,
+    bf16_supported: bool = False,
+    kto: Any,
+    n_desirable: int,
+    n_undesirable: int,
+) -> dict[str, Any]:
+    """KTOConfig arguments: the SFT settings minus SFT-only keys, plus KTO's. Weights follow the
+    KTO paper's balance rule (desirable_weight * n_desirable = undesirable_weight * n_undesirable)."""
+    args = sft_config_kwargs(training, selection, output_dir, bf16_supported=bf16_supported)
+    args.pop("completion_only_loss")
+    args.update(
+        beta=kto.beta,
+        loss_type="kto",
+        desirable_weight=round(n_undesirable / n_desirable, 4)
+        if n_desirable and n_undesirable
+        else 1.0,
+        undesirable_weight=1.0,
+        train_sampling_strategy="sequential",  # KTO's KL pairs neighbours in a fixed order
+    )
+    return args
+
+
+def kto_rows(
+    spec: TrainSpec, template_kwargs: dict[str, Any], order: list[int]
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Approved training answers (label True) and the dataset's undesirable examples (False)."""
+    good = [
+        {**prompt_completion_row(m, template_kwargs), "label": True}
+        for m in _read_messages(spec, "train")
+    ]
+    good = [good[i] for i in order]
+    path = spec.dataset_dir / KTO_UNDESIRABLE_FILE
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    bad = [
+        {**prompt_completion_row(json.loads(line)["messages"], template_kwargs), "label": False}
+        for line in lines
+        if line
+    ]
+    if not bad:
+        raise ConfigError(
+            "The dataset has no undesirable examples for KTO.",
+            hint="Rebuild it with preference.kto_undesirable_from_rejected: true.",
+        )
+    rows = good + bad
+    random.Random(spec.training.seed).shuffle(rows)  # sequential sampling: shuffle once, here
+    return rows, len(good), len(bad)
+
+
+GRPO_DROPPED_KEYS = (
+    "completion_only_loss",
+    "max_length",
+    "eval_steps",
+    "metric_for_best_model",
+    "greater_is_better",
+)
+
+
+def grpo_config_kwargs(
+    training: Any,
+    selection: BackendSelection,
+    output_dir: Path,
+    *,
+    bf16_supported: bool = False,
+    grpo: Any,
+    template_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    """GRPOConfig arguments: the SFT settings minus SFT and evaluation keys, plus GRPO's. The
+    generation batch holds whole groups (TRL requires generation_batch_size % num_generations == 0)."""
+    from fliptuned.training.rewards import selected_rewards
+
+    args = sft_config_kwargs(training, selection, output_dir, bf16_supported=bf16_supported)
+    for key in GRPO_DROPPED_KEYS:
+        args.pop(key)
+    _, weights = selected_rewards(grpo.rewards)
+    args.update(
+        eval_strategy="no",
+        load_best_model_at_end=False,
+        max_steps=grpo.max_steps,
+        num_generations=grpo.num_generations,
+        generation_batch_size=grpo.num_generations * training.batch_size,
+        max_completion_length=grpo.max_completion_length,
+        temperature=grpo.temperature,
+        beta=grpo.beta,
+        reward_weights=weights,
+        chat_template_kwargs=dict(template_kwargs) or None,
+        log_completions=False,  # never write generated text to logs
+    )
+    return args
+
+
+def grpo_rows(spec: TrainSpec, order: list[int]) -> list[dict[str, Any]]:
+    """Training prompts (system + user) with the approved answer as the reward's reference."""
+    messages = _read_messages(spec, "train")
+    return [{"prompt": messages[i][:-1], "reference": messages[i][-1]["content"]} for i in order]
+
+
 def use_one_gpu(args: Any) -> None:
     """Train on GPU 0 only, also on machines with several GPUs (e.g. Kaggle's "T4 x2").
 
@@ -151,6 +254,8 @@ def lora_config_kwargs(config: Any, training: Any) -> dict[str, Any]:
         "lora_dropout": config.lora.dropout,
         "target_modules": "all-linear" if modules == "auto" else list(modules),
         "task_type": "CAUSAL_LM",
+        "use_dora": config.lora.variant == "dora",
+        "use_rslora": config.lora.use_rslora,
     }
 
 
@@ -475,15 +580,8 @@ class HfPeftBackend(TrainingBackend):
         cuda = selection.device == "cuda"
         precision = Precision(selection.precision)
         bf16_ok = bool(cuda and torch.cuda.is_bf16_supported(including_emulation=False))
-        args_kwargs = sft_config_kwargs(
-            training, selection, run_dir / CHECKPOINTS_DIR, bf16_supported=bf16_ok
-        )
         lora_kwargs = lora_config_kwargs(spec.config, training)
         args_path = run_dir / ARGS_FILE
-        args_path.write_text(
-            json.dumps({"sft_config": args_kwargs, "lora_config": lora_kwargs}, indent=2) + "\n",
-            encoding="utf-8",
-        )
 
         load_kwargs: dict[str, Any] = {"local_files_only": True}
         if not cuda:
@@ -509,21 +607,99 @@ class HfPeftBackend(TrainingBackend):
             model = prepare_model_for_kbit_training(
                 model, use_gradient_checkpointing=training.gradient_checkpointing
             )
+        if spec.init_adapter is not None:
+            from peft import PeftModel
+
+            model = PeftModel.from_pretrained(model, str(spec.init_adapter), is_trainable=True)
+        peft_config = None if spec.init_adapter is not None else LoraConfig(**lora_kwargs)
 
         kwargs = dict(spec.entry.chat_template_kwargs)
         train_rows = [prompt_completion_row(m, kwargs) for m in _read_messages(spec, "train")]
+        order = training_order(
+            spec.dataset_dir, spec.config.multitask, training.seed, len(train_rows)
+        )
+        train_rows = [train_rows[i] for i in order]
         valid_rows = [prompt_completion_row(m, kwargs) for m in _read_messages(spec, "valid")]
         callback = _make_callback(TrainerCallback, hooks, cuda)
-        sft_args = SFTConfig(**args_kwargs)
-        use_one_gpu(sft_args)
-        trainer = SFTTrainer(
-            model=model,
-            args=sft_args,
-            train_dataset=Dataset.from_list(train_rows),
-            eval_dataset=Dataset.from_list(valid_rows),
-            processing_class=tokenizer,
-            peft_config=LoraConfig(**lora_kwargs),
-            callbacks=[EarlyStoppingCallback(early_stopping_patience=training.patience), callback],
+        early_stop = EarlyStoppingCallback(early_stopping_patience=training.patience)
+        checkpoints = run_dir / CHECKPOINTS_DIR
+        method = spec.config.method
+        if method == "kto":
+            from trl import KTOConfig, KTOTrainer
+
+            rows, n_good, n_bad = kto_rows(spec, kwargs, order)
+            args_kwargs = kto_config_kwargs(
+                training,
+                selection,
+                checkpoints,
+                bf16_supported=bf16_ok,
+                kto=spec.config.kto,
+                n_desirable=n_good,
+                n_undesirable=n_bad,
+            )
+            trainer_args = KTOConfig(**args_kwargs)
+            use_one_gpu(trainer_args)
+            trainer = KTOTrainer(
+                model=model,
+                args=trainer_args,
+                train_dataset=Dataset.from_list(rows),
+                eval_dataset=Dataset.from_list([{**r, "label": True} for r in valid_rows]),
+                processing_class=tokenizer,
+                peft_config=peft_config,
+                callbacks=[early_stop, callback],
+            )
+        elif method == "grpo":
+            from trl import GRPOConfig, GRPOTrainer
+
+            from fliptuned.training.rewards import selected_rewards
+
+            funcs, _ = selected_rewards(spec.config.grpo.rewards)
+            args_kwargs = grpo_config_kwargs(
+                training,
+                selection,
+                checkpoints,
+                bf16_supported=bf16_ok,
+                grpo=spec.config.grpo,
+                template_kwargs=kwargs,
+            )
+            trainer_args = GRPOConfig(**args_kwargs)
+            use_one_gpu(trainer_args)
+            trainer = GRPOTrainer(  # no early stopping: GRPO has no validation metric
+                model=model,
+                reward_funcs=funcs,
+                args=trainer_args,
+                train_dataset=Dataset.from_list(grpo_rows(spec, order)),
+                processing_class=tokenizer,
+                peft_config=peft_config,
+                callbacks=[callback],
+            )
+        else:
+            args_kwargs = sft_config_kwargs(
+                training, selection, checkpoints, bf16_supported=bf16_ok
+            )
+            trainer_args = SFTConfig(**args_kwargs)
+            use_one_gpu(trainer_args)
+            trainer = SFTTrainer(
+                model=model,
+                args=trainer_args,
+                train_dataset=Dataset.from_list(train_rows),
+                eval_dataset=Dataset.from_list(valid_rows),
+                processing_class=tokenizer,
+                peft_config=peft_config,
+                callbacks=[early_stop, callback],
+            )
+        args_path.write_text(
+            json.dumps(
+                {
+                    "method": method,
+                    f"{method}_config": args_kwargs,
+                    "lora_config": lora_kwargs if peft_config is not None else "from init_adapter",
+                    "init_adapter": str(spec.init_adapter) if spec.init_adapter else None,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
         )
         # With tqdm off, Transformers prints every log dict to stdout; our events carry them.
         from transformers.trainer_callback import PrinterCallback
@@ -536,7 +712,11 @@ class HfPeftBackend(TrainingBackend):
 
         state = trainer.state
         curve = [
-            {k: entry[k] for k in ("step", "loss", "eval_loss", "learning_rate") if k in entry}
+            {
+                k: entry[k]
+                for k in ("step", "loss", "eval_loss", "learning_rate", "reward")
+                if k in entry
+            }
             for entry in state.log_history
             if "loss" in entry or "eval_loss" in entry
         ]

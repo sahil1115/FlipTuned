@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, captureToken, toApiError, TOKEN_KEY, unwrap } from "../api/client";
 import { parseSse } from "../api/sse";
 import { splitFences } from "../components/CodeText";
-import { DEFAULT_FORM, datasetConfig, validateDatasetForm } from "./datasetForm";
+import { DEFAULT_FORM, datasetConfig, parseTaskInstructions, validateDatasetForm } from "./datasetForm";
 import { buildIngestConfig, initialMapping, joinPath, validateMapping, validateSourceName } from "./ingest";
 
 describe("token", () => {
@@ -144,5 +144,28 @@ describe("code rendering", () => {
 
   it("shows an unclosed fence as code", () => {
     expect(splitFences("```js\nlet a")).toEqual([{ kind: "code", content: "let a", language: "js" }]);
+  });
+});
+
+describe("dataset task instructions and KTO", () => {
+  it("parses one instruction per line", () => {
+    expect(parseTaskInstructions("sql: Answer with SQL.\n\n  docs : Link the page. ")).toEqual({
+      value: { sql: "Answer with SQL.", docs: "Link the page." },
+    });
+    expect(parseTaskInstructions("no colon here").error).toContain("Line 1");
+    expect(parseTaskInstructions("a: x\na: y").error).toContain("appears twice");
+  });
+
+  it("adds multitask and preference to the config only when used", () => {
+    const base = { ...DEFAULT_FORM, name: "d", model: "tiny-qwen2" };
+    const plain = datasetConfig(base);
+    expect(plain).not.toHaveProperty("multitask");
+    expect(plain).not.toHaveProperty("preference");
+    const used = datasetConfig({ ...base, taskInstructions: "sql: Answer with SQL.", ktoFromRejected: true });
+    expect(used).toMatchObject({
+      multitask: { task_instructions: { sql: "Answer with SQL." } },
+      preference: { kto_undesirable_from_rejected: true },
+    });
+    expect(validateDatasetForm({ ...base, taskInstructions: "bad" }).taskInstructions).toContain("Line 1");
   });
 });

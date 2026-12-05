@@ -253,6 +253,37 @@ class DatasetThresholds(StrictModel):
     )
 
 
+class DatasetMultiTask(StrictModel):
+    task_instructions: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Category → instruction placed before the question of every record in that "
+            "category (a blank line separates them). Chat and evaluation use the same text. "
+            "Empty = no instructions."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _clean(self) -> DatasetMultiTask:
+        for category, text in self.task_instructions.items():
+            if not category.strip() or not text.strip():
+                raise ValueError("each task instruction needs a category and a text")
+            if len(text) > 2000:
+                raise ValueError(f"the instruction for '{category}' is longer than 2000 characters")
+        return self
+
+
+class DatasetPreference(StrictModel):
+    kto_undesirable_from_rejected: bool = Field(
+        default=False,
+        description=(
+            "Also write rejected Q&A records as 'undesirable' examples for KTO training. Records "
+            "with privacy findings, records whose question is in the validation or test split, "
+            "and records longer than max_seq_length are never used."
+        ),
+    )
+
+
 class DatasetConfig(StrictModel):
     kind: Literal["dataset"] = Field(
         default="dataset", description="Config type. Must be 'dataset' for this file."
@@ -284,6 +315,13 @@ class DatasetConfig(StrictModel):
     )
     thresholds: DatasetThresholds = Field(
         default_factory=DatasetThresholds, description="Size warnings."
+    )
+    multitask: DatasetMultiTask = Field(
+        default_factory=DatasetMultiTask,
+        description="Several tasks in one dataset: one instruction per task (category).",
+    )
+    preference: DatasetPreference = Field(
+        default_factory=DatasetPreference, description="Preference data for KTO."
     )
 
 
@@ -375,8 +413,8 @@ class LoraOptions(StrictModel):
         default=16,
         gt=0,
         description=(
-            "Strength of the adapter. The effective scale is alpha / rank on every backend "
-            "(MLX receives scale = alpha / rank)."
+            "Strength of the adapter. The effective scale is alpha / rank (alpha / sqrt(rank) "
+            "with use_rslora); MLX receives scale = alpha / rank."
         ),
     )
     dropout: float = Field(
@@ -384,6 +422,110 @@ class LoraOptions(StrictModel):
         ge=0,
         lt=1,
         description="Randomly ignores part of the adapter while training to reduce overfitting.",
+    )
+    variant: Literal["lora", "dora"] = Field(
+        default="lora",
+        description=(
+            "'lora' (default) or 'dora' (weight-decomposed LoRA: often better at low ranks, "
+            "slower and uses somewhat more memory). Works on every backend."
+        ),
+    )
+    use_rslora: bool = Field(
+        default=False,
+        description=(
+            "Rank-stabilized LoRA: scale = alpha / sqrt(rank) instead of alpha / rank; steadier "
+            "at high ranks. Transformers + PEFT only (not MLX)."
+        ),
+    )
+
+
+class TrainMultiTask(StrictModel):
+    balance: Literal["natural", "temperature"] = Field(
+        default="natural",
+        description=(
+            "'natural' trains on every example once per epoch. 'temperature' repeats examples "
+            "of smaller tasks (categories) so they aren't drowned out; no example is dropped, "
+            "and validation and test never change."
+        ),
+    )
+    temperature: float = Field(
+        default=2.0,
+        ge=1.0,
+        le=10.0,
+        description="With 'temperature': 1 keeps the natural mix; higher evens the tasks out more.",
+    )
+
+
+class GrpoRewardWeights(StrictModel):
+    format: float = Field(
+        default=1.0,
+        ge=0,
+        le=10,
+        description="A code block when the approved answer has one; closed fences; not empty.",
+    )
+    syntax: float = Field(
+        default=1.0, ge=0, le=10, description="Python and JSON blocks parse (they are never run)."
+    )
+    language: float = Field(
+        default=0.5, ge=0, le=10, description="The code block uses the approved answer's language."
+    )
+    no_repetition: float = Field(default=0.5, ge=0, le=10, description="No looping, repeated text.")
+    reference_f1: float = Field(
+        default=1.0,
+        ge=0,
+        le=10,
+        description="Word overlap with the approved answer (token F1).",
+    )
+    length: float = Field(
+        default=0.5, ge=0, le=10, description="Not much longer than the approved answer."
+    )
+
+
+class GrpoOptions(StrictModel):
+    num_generations: int = Field(
+        default=4,
+        ge=2,
+        le=16,
+        description="Answers generated per question; rewards are compared within each group. "
+        "More is steadier but slower.",
+    )
+    max_completion_length: int = Field(
+        default=256,
+        ge=16,
+        le=4096,
+        description="Longest generated answer during training, in tokens.",
+    )
+    max_steps: int = Field(
+        default=100,
+        ge=1,
+        le=100000,
+        description="Optimizer updates to run. GRPO uses this instead of epochs.",
+    )
+    temperature: float = Field(
+        default=1.0,
+        gt=0,
+        le=2,
+        description="Sampling temperature while generating answers to score.",
+    )
+    beta: float = Field(
+        default=0.0,
+        ge=0,
+        le=1,
+        description="KL penalty towards the starting model. 0 (default) needs no reference model "
+        "and less memory.",
+    )
+    rewards: GrpoRewardWeights = Field(
+        default_factory=GrpoRewardWeights,
+        description="Weights of the verifiable rewards (they never run generated code).",
+    )
+
+
+class KtoOptions(StrictModel):
+    beta: float = Field(
+        default=0.1,
+        gt=0,
+        le=1,
+        description="How far training may move from the starting model. Lower moves further.",
     )
 
 
@@ -401,6 +543,14 @@ class TrainConfig(StrictModel):
     name: str = Field(description="A short name for this training configuration.")
     dataset_id: str | None = Field(
         default=None, description="Dataset build to train on. Empty means the most recent one."
+    )
+    init_from_run: str | None = Field(
+        default=None,
+        description=(
+            "Continue training from a finished run's adapter (same model; Transformers + PEFT "
+            "backend). Use it to run KTO or GRPO after supervised training. The LoRA settings "
+            "then come from that adapter."
+        ),
     )
     model: ModelRef = Field(description="The base model.")
     backend: Backend = Field(
@@ -425,6 +575,26 @@ class TrainConfig(StrictModel):
     )
     training: TrainingOptions = Field(default_factory=TrainingOptions, description="Training loop.")
     lora: LoraOptions = Field(default_factory=LoraOptions, description="LoRA adapter shape.")
+    multitask: TrainMultiTask = Field(
+        default_factory=TrainMultiTask,
+        description="How tasks (categories) are mixed while training.",
+    )
+    method: Literal["sft", "kto", "grpo"] = Field(
+        default="sft",
+        description=(
+            "'sft' learns the approved answers (default). 'kto' also learns from answers marked "
+            "bad (rejected). 'grpo' generates several answers per question and learns from "
+            "verifiable rewards (format, syntax, overlap with the approved answer). KTO and GRPO "
+            "run on Transformers + PEFT only and work best after an SFT run (init_from_run); "
+            "GRPO is slow on a CPU."
+        ),
+    )
+    kto: KtoOptions = Field(
+        default_factory=KtoOptions, description="Settings used only with method 'kto'."
+    )
+    grpo: GrpoOptions = Field(
+        default_factory=GrpoOptions, description="Settings used only with method 'grpo'."
+    )
     system_prompt: str = Field(
         default=DEFAULT_SYSTEM_PROMPT,
         min_length=1,
@@ -444,6 +614,20 @@ class TrainConfig(StrictModel):
             )
         if self.device is Device.CPU and self.precision in (Precision.QLORA_4BIT, Precision.FP16):
             raise ValueError(f"precision '{self.precision.value}' is not supported on CPU")
+        if self.backend is Backend.MLX and self.lora.use_rslora:
+            raise ValueError(
+                "use_rslora is not available on MLX (mlx-lm has no rank-stabilized LoRA); "
+                "turn it off or use backend 'hf_peft'"
+            )
+        if self.backend is Backend.MLX and self.method != "sft":
+            raise ValueError(
+                f"method '{self.method}' needs backend 'hf_peft' "
+                f"(mlx-lm has no {self.method.upper()})"
+            )
+        if self.backend is Backend.MLX and self.init_from_run:
+            raise ValueError(
+                "init_from_run needs backend 'hf_peft' (MLX can't load a PEFT adapter)"
+            )
         return self
 
 

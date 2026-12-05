@@ -68,6 +68,13 @@ def test_list_filters_and_latest_verdict(home: Path) -> None:
     ] == [a]
 
 
+def test_history_shows_the_training_method(home: Path) -> None:
+    run_id = make_run(home)
+    assert history.list_history(history.RunFilter(home=str(home)))[0].method == "sft"
+    _meta(home, run_id, method="kto")
+    assert history.list_history(history.RunFilter(home=str(home)))[0].method == "kto"
+
+
 def test_compare_shows_config_differences_and_figures(home: Path) -> None:
     a, b = make_run(home), make_run(home)
     base = {"name": "x", "training": {"learning_rate": 1e-4, "max_epochs": 3}, "lora": {"rank": 8}}

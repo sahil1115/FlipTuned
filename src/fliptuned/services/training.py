@@ -136,6 +136,8 @@ def start_training(request: TrainRequest, *, detach: bool) -> TrainStart:
             "dataset_id": ctx.dataset_id,
             "dataset_dir": ctx.dataset_dir,
             "system_prompt": ctx.system_prompt,
+            "task_instructions": ctx.task_instructions,
+            "init_adapter": ctx.init_adapter,
             "plan": ctx.plan,
         },
     )
@@ -147,6 +149,8 @@ def start_training(request: TrainRequest, *, detach: bool) -> TrainStart:
             "config_name": saved.name,
             "config_version": saved.version,
             "preset": config.preset,
+            "init_from_run": config.init_from_run,
+            "method": config.method,
             "effective_config": {
                 **config.model_dump(mode="json"),
                 "training": ctx.training.model_dump(mode="json"),
@@ -155,8 +159,13 @@ def start_training(request: TrainRequest, *, detach: bool) -> TrainStart:
                 "rank": config.lora.rank,
                 "alpha": config.lora.alpha,
                 "dropout": config.lora.dropout,
-                "effective_scale": config.lora.alpha / config.lora.rank,
-                "note": "PEFT uses lora_alpha / r; MLX receives scale = alpha / rank (C3).",
+                "variant": config.lora.variant,
+                "use_rslora": config.lora.use_rslora,
+                "effective_scale": config.lora.alpha / (config.lora.rank**0.5)
+                if config.lora.use_rslora
+                else config.lora.alpha / config.lora.rank,
+                "note": "PEFT uses lora_alpha / r (alpha / sqrt(r) with use_rslora); "
+                "MLX receives scale = alpha / rank (C3).",
             },
             "seeds": {"training": ctx.training.seed, "dataset_split": manifest.seed},
             "backend": ctx.selection.backend.value,
@@ -380,6 +389,7 @@ def execute_training(ctx: JobContext) -> dict[str, Any]:
             run_dir=run_dir,
             system_prompt=plan["system_prompt"],
             resume=resume,
+            init_adapter=Path(plan["init_adapter"]) if plan.get("init_adapter") else None,
         )
         result = backend.train(spec, _JobHooks(ctx))
         status = "succeeded" if result.status == "completed" else "cancelled"

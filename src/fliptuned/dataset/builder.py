@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from fliptuned.config.models import DatasetConfig, RecordStatus
 from fliptuned.dataset.grouping import GroupAssignment, assign_groups, question_key
 from fliptuned.dataset.split import PARTITIONS, SplitResult, split_groups
+from fliptuned.inference.prompting import with_task_instruction
 from fliptuned.models.tokenizer import TokenCounter
 from fliptuned.records.hashing import dedup_key, normalize_for_dedup, sha256_hex
 from fliptuned.records.schema import Record, RecordType
@@ -80,6 +81,7 @@ class DatasetPlan:
     duplicates: list[Duplicate]
     split: SplitResult
     warnings: list[BuildWarning] = field(default_factory=list)
+    undesirable: list[Example] = field(default_factory=list)
 
     def excluded_by_reason(self) -> dict[str, int]:
         return dict(sorted(Counter(e.reason for e in self.exclusions).items()))
@@ -91,11 +93,14 @@ def stable_key(item: tuple[str, Record]) -> tuple:
     return (source_id, r.source_file, loc.sheet or "", loc.row or 0, loc.line or 0, r.id)
 
 
-def canonical_messages(system_prompt: str, record: Record) -> list[dict[str, str]]:
+def canonical_messages(
+    system_prompt: str, record: Record, task_instructions: Mapping[str, str] | None = None
+) -> list[dict[str, str]]:
     """SPEC §10.1. Text is passed through byte for byte; provenance never enters it."""
+    instruction = (task_instructions or {}).get(record.category or "")
     return [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": record.question or ""},
+        {"role": "user", "content": with_task_instruction(instruction, record.question or "")},
         {"role": "assistant", "content": record.answer or ""},
     ]
 
@@ -132,7 +137,9 @@ def plan_dataset(
 
     examples: list[Example] = []
     for source_id, record in unique:
-        tokens = counter.count(canonical_messages(config.system_prompt, record))
+        tokens = counter.count(
+            canonical_messages(config.system_prompt, record, config.multitask.task_instructions)
+        )
         too_long = tokens > config.max_seq_length
         if too_long and not config.truncate_long_records:
             exclusions.append(Exclusion(source_id, record.id, REASON_TOO_LONG))
@@ -161,8 +168,47 @@ def plan_dataset(
         duplicates=duplicates,
         split=split,
     )
+    if config.preference.kto_undesirable_from_rejected:
+        plan.undesirable = _undesirable(ordered, partitions, config, counter)
     plan.warnings = _warnings(plan, sizes, config)
     return plan
+
+
+def _undesirable(
+    ordered: Sequence[tuple[str, Record]],
+    partitions: dict[str, list[Example]],
+    config: DatasetConfig,
+    counter: TokenCounter,
+) -> list[Example]:
+    """Rejected Q&A records usable as KTO's undesirable examples: never with privacy findings,
+    never a question from valid/test (no leakage), never identical to an approved record."""
+    held_out = {question_key(e.record) for p in ("valid", "test") for e in partitions[p]}
+    approved = {
+        dedup_key(e.record.question, e.record.answer) for p in PARTITIONS for e in partitions[p]
+    }
+    found: list[Example] = []
+    for source_id, record in ordered:
+        if (
+            record.record_type is not RecordType.QA_PAIR
+            or record.status is not RecordStatus.REJECTED
+        ):
+            continue
+        if record.privacy_flags or not (record.question or "").strip():
+            continue
+        if not (record.answer or "").strip():
+            continue
+        if (
+            question_key(record) in held_out
+            or dedup_key(record.question, record.answer) in approved
+        ):
+            continue
+        tokens = counter.count(
+            canonical_messages(config.system_prompt, record, config.multitask.task_instructions)
+        )
+        if tokens <= config.max_seq_length:
+            found.append(Example(source_id, record, tokens, truncated=False))
+    found.sort(key=lambda e: example_order_key(config.seed, e.source_id, e.record.id))
+    return found
 
 
 def _exclusion_reason(record: Record) -> str | None:
@@ -300,6 +346,40 @@ def _warnings(plan: DatasetPlan, sizes: Counter[str], config: DatasetConfig) -> 
                     "Choose a larger test share, or use the 'small dataset' evidence level "
                     "when you evaluate."
                 ),
+            )
+        )
+    instructions = config.multitask.task_instructions
+    if instructions:
+        present = {
+            e.record.category
+            for part in plan.partitions.values()
+            for e in part
+            if e.record.category
+        }
+        unused = sorted(set(instructions) - present)
+        missing = sorted(present - set(instructions))
+        if unused:
+            warnings.append(
+                BuildWarning(
+                    code="unused_task_instruction",
+                    message=f"{len(unused)} task instruction(s) match no category in this "
+                    "dataset: " + ", ".join(unused) + ".",
+                )
+            )
+        if missing:
+            warnings.append(
+                BuildWarning(
+                    code="task_without_instruction",
+                    message=f"{len(missing)} categor(ies) have no task instruction, so their "
+                    "questions stay as written: " + ", ".join(missing) + ".",
+                )
+            )
+    if config.preference.kto_undesirable_from_rejected and len(plan.undesirable) < 10:
+        warnings.append(
+            BuildWarning(
+                code="few_undesirable_examples",
+                message=f"Only {len(plan.undesirable)} rejected answers can be used as KTO's "
+                "undesirable examples; KTO needs more to learn from.",
             )
         )
     too_long = sum(1 for e in plan.exclusions if e.reason == REASON_TOO_LONG)

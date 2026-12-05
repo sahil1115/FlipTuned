@@ -317,6 +317,38 @@ def test_verdict_branches(overrides: dict, verdict: str, unmet: list[str]) -> No
     assert len(result.reasons) == len(unmet)
 
 
+def test_per_category_checks_and_report_table() -> None:
+    from fliptuned.evaluation.metrics import per_category_checks
+
+    def side(passed: bool, output: str) -> dict:
+        return {
+            "output": output,
+            "passed": passed,
+            "checks": [{"name": "non_empty", "passed": passed}],
+        }
+
+    rows = [
+        {
+            "category": "sql",
+            "reference": "select 1",
+            "base": side(False, ""),
+            "tuned": side(True, "select 1"),
+        },
+        {
+            "category": "sql",
+            "reference": "select 2",
+            "base": side(True, "x"),
+            "tuned": side(True, "select 2"),
+        },
+        {"category": None, "reference": "hi", "base": side(True, "hi"), "tuned": side(True, "hi")},
+    ]
+    result = per_category_checks(rows)
+    assert [(r["category"], r["items"]) for r in result] == [("(none)", 1), ("sql", 2)]
+    sql = result[1]
+    assert (sql["base_pass"], sql["tuned_pass"]) == (50.0, 100.0) and sql["tuned_overlap"] == 1.0
+    assert sql["base_overlap"] is not None
+
+
 def test_evidence_levels_set_thresholds() -> None:
     standard = EvaluateConfig()
     assert standard.evidence_level == "standard"
@@ -657,6 +689,7 @@ def test_review_sheet_import_and_scoring(home: Path, fake: FakeBackend, tmp_path
     assert set(metrics["reference_overlap"]) == {"items", "base", "tuned"}
     report_text = (Path(score.eval_dir) / "report.md").read_text(encoding="utf-8")
     assert "Word overlap with the approved answers" in report_text
+    assert {r["category"] for r in metrics["per_category_checks"]}
     assert metrics["judgements_by_origin"] == {"csv": 12}
     # small_config lowers the thresholds without naming a level, so it is 'custom'
     assert score.evidence_level == metrics["evidence_level"] == "custom"

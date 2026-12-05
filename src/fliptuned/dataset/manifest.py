@@ -17,6 +17,7 @@ DATASET_FORMAT = "canonical_messages_v1"
 PARTITION_FILES = {"train": "train.jsonl", "valid": "valid.jsonl", "test": "test.jsonl"}
 INDEX_FILE = "index.jsonl"
 EXCLUSIONS_FILE = "exclusions.json"
+KTO_UNDESIRABLE_FILE = "kto_undesirable.jsonl"
 DUPLICATES_FILE = "duplicates.json"
 MANIFEST_FILE = "manifest.json"
 
@@ -73,6 +74,9 @@ class DatasetManifest(BaseModel):
     model: dict[str, Any] = Field(description="Catalog ID and the tokenizer used to count tokens.")
     system_prompt: str
     system_prompt_sha256: str
+    task_instructions: dict[str, str] = Field(
+        default_factory=dict, description="Category → instruction placed before questions."
+    )
     seed: int
     max_seq_length: int
     truncate_long_records: bool
@@ -87,3 +91,6 @@ class DatasetManifest(BaseModel):
     sources: dict[str, str] = Field(description="Source ID → sha256 of its records file.")
     config: dict[str, Any]
     files: dict[str, FileInfo]
+    preference: dict[str, int] | None = Field(
+        default=None, description="KTO: undesirable example count, when enabled."
+    )

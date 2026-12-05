@@ -63,6 +63,7 @@ from fliptuned.evaluation.metrics import (
     category_results,
     check_summary,
     generation_stats,
+    per_category_checks,
     regressions,
 )
 from fliptuned.evaluation.regression import load_regression_set
@@ -1275,6 +1276,7 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
     )
     limitations = _limitations(metrics, config, exposure)
     overlap = mean_overlap(test_rows)
+    per_category = per_category_checks(test_rows)
     scored_at = utc_now()
     _write_json(
         eval_dir / METRICS_FILE,
@@ -1283,6 +1285,7 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
             **metrics.model_dump(mode="json"),
             "reference_overlap": overlap,
             "evidence_level": config.evidence_level,
+            "per_category_checks": per_category,
         },
     )
     _write_json(
@@ -1300,7 +1303,13 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
     report_path = eval_dir / REPORT_FILE
     report_path.write_bytes(
         render_report(
-            metrics, verdict, meta, limitations, overlap, evidence_level=config.evidence_level
+            metrics,
+            verdict,
+            meta,
+            limitations,
+            overlap,
+            evidence_level=config.evidence_level,
+            per_category=per_category,
         ).encode("utf-8")
     )
     with connect(paths.db) as conn:

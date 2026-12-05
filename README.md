@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.3.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.4.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -246,6 +246,13 @@ machine, from the catalog's training-memory estimates (`models list` shows how t
 GPUs without native bf16 (T4, GTX 16-series, RTX 20-series) train in fp16; `precision: auto`
 picks it.
 
+**Training methods.** Beyond plain LoRA with supervised training, you can choose DoRA, rsLoRA,
+KTO (learns from answers you rejected), GRPO with verifiable rewards (generated code is never
+run), and multi-task instructions and balancing. Choose them in the UI under **Fine-tuning
+technique**, or in the config. See [docs/training-methods.md](docs/training-methods.md),
+`configs/train-kto.sample.yaml`, `configs/train-grpo.sample.yaml` and
+`configs/dataset-multitask.sample.yaml`.
+
 `models list` (and the Models screen) shows, per model, the backends this machine has a version for,
 the download size, whether it's downloaded, whether its chat template passed the prefix test, and
 `fits` / `tight` / `won't fit` from the catalog's **estimate** of peak training memory. Start with the
@@ -369,16 +376,16 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.3.0 (2026-12-01):
+Results for v0.4.0 (2026-12-05):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 469 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest` (offline suite) | 496 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 71 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 81 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -387,6 +394,9 @@ was installed) trained 28 updates in 82 s, peak GPU memory 0.95 GB; `qwen2.5-cod
 4-bit trained 28 updates in 105 s, peak 2.0 GB. Chat and the merged export (with its before/after
 check) passed. Evaluation was still running when the check's 6-minute step limit stopped it: 27 of
 50 answers, about 13 s per answer of up to 512 tokens with the 4-bit model.
+
+New in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed; training with these options
+has not been run with a real model yet. The `tiny`, `e2e`, `cuda` and Kaggle rows above are from v0.3.0; the Kaggle offline-suite figure too.
 
 No browser request in the E2E runs left `127.0.0.1`.
 
@@ -398,6 +408,19 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.4.0** (2026-12-05): training options for the community, chosen on screen.
+  - A **Fine-tuning technique** section on the training-config screen: method (Supervised, KTO,
+    GRPO), adapter (LoRA, DoRA), rsLoRA, start from a finished run, and task balancing. Options a
+    machine can't run are greyed out with the reason. The Runs screen shows each run's method.
+  - DoRA on every backend; rsLoRA on Transformers + PEFT.
+  - KTO: learns from answers rejected in Review, never ones with privacy findings or questions from
+    the validation or test split.
+  - GRPO with verifiable rewards (format, syntax, code language, no repetition, overlap with the
+    approved answer, length); generated code is never run.
+  - Multi-task: an instruction per category in dataset builds, used by training, evaluation, the
+    chat Task picker (`chat --task`) and exports; task balancing while training; per-task check
+    pass rates and word overlap in the report.
+  - Unit-tested; training with these options has not been run with a real model yet.
 - **v0.3.0** (2026-12-01): laptops of every kind, small datasets, and a verified NVIDIA path.
   - NVIDIA: verified on a Kaggle T4 (CUDA tests, QLoRA fine-tuning of 0.5B and 1.5B models, chat,
     merged export). GPUs without native bf16 (T4, GTX 16, RTX 20) now train in fp16 instead of

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from fliptuned.config.app_home import AppPaths
 from fliptuned.config.loader import load_config
-from fliptuned.config.models import DatasetConfig
+from fliptuned.config.models import DatasetConfig, DatasetMultiTask, DatasetPreference
 from fliptuned.dataset.builder import (
     BuildWarning,
     DatasetPlan,
@@ -31,6 +31,7 @@ from fliptuned.dataset.manifest import (
     DUPLICATES_FILE,
     EXCLUSIONS_FILE,
     INDEX_FILE,
+    KTO_UNDESIRABLE_FILE,
     MANIFEST_FILE,
     PARTITION_FILES,
     CountInfo,
@@ -94,12 +95,28 @@ def _json(data) -> bytes:
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+OPTIONAL_SECTIONS: dict[str, type] = {
+    "multitask": DatasetMultiTask,
+    "preference": DatasetPreference,
+}
+
+
+def _fingerprint_config(config: DatasetConfig) -> dict:
+    """The config part of the fingerprint. Sections added later are left out while they are at
+    their defaults, so dataset IDs of existing configs don't change."""
+    data = config.model_dump(mode="json", exclude={"name", "kind"})
+    for key, model in OPTIONAL_SECTIONS.items():
+        if data.get(key) == model().model_dump(mode="json"):
+            data.pop(key)
+    return data
+
+
 def fingerprint(config: DatasetConfig, tokenizer: dict, items: list[tuple[str, Record]]) -> str:
     """Hash of everything that shapes the output (record order does not matter)."""
     records = sorted(sha256_hex(source_id, record.model_dump_json()) for source_id, record in items)
     payload = {
         "builder_version": BUILDER_VERSION,
-        "config": config.model_dump(mode="json", exclude={"name", "kind"}),
+        "config": _fingerprint_config(config),
         "tokenizer": tokenizer,
         "records": records,
     }
@@ -180,7 +197,14 @@ def _write(
     for partition in PARTITIONS:
         examples = plan.partitions[partition]
         files[PARTITION_FILES[partition]] = _jsonl(
-            [{"messages": canonical_messages(config.system_prompt, e.record)} for e in examples]
+            [
+                {
+                    "messages": canonical_messages(
+                        config.system_prompt, e.record, config.multitask.task_instructions
+                    )
+                }
+                for e in examples
+            ]
         )
         for line, e in enumerate(examples, start=1):
             assert e.group is not None
@@ -198,6 +222,18 @@ def _write(
                 ).model_dump(mode="json")
             )
     files[INDEX_FILE] = _jsonl(index)
+    kto = config.preference.kto_undesirable_from_rejected
+    if kto:
+        files[KTO_UNDESIRABLE_FILE] = _jsonl(
+            [
+                {
+                    "messages": canonical_messages(
+                        config.system_prompt, e.record, config.multitask.task_instructions
+                    )
+                }
+                for e in plan.undesirable
+            ]
+        )
     files[EXCLUSIONS_FILE] = _json(
         [
             {"source_id": x.source_id, "record_id": x.record_id, "reason": x.reason}
@@ -231,6 +267,7 @@ def _write(
         model=tokenizer,
         system_prompt=config.system_prompt,
         system_prompt_sha256=_sha256_bytes(config.system_prompt.encode("utf-8")),
+        task_instructions=dict(config.multitask.task_instructions),
         seed=config.seed,
         max_seq_length=config.max_seq_length,
         truncate_long_records=config.truncate_long_records,
@@ -263,6 +300,7 @@ def _write(
             s: _sha256_bytes((source_dir(paths, s) / RECORDS_FILE).read_bytes()) for s in source_ids
         },
         config=config.model_dump(mode="json"),
+        preference={"kto_undesirable": len(plan.undesirable)} if kto else None,
         files={
             name: FileInfo(
                 sha256=_sha256_bytes(data),

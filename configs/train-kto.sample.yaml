@@ -1,0 +1,16 @@
+# Sample KTO training config: learns from approved answers and from answers rejected in Review.
+# Needs a dataset built with `preference: {kto_undesirable_from_rejected: true}` and a batch size
+# of at least 2. Works best after a supervised (SFT) run: set init_from_run to that run's ID.
+# Transformers + PEFT only (MLX has no KTO).
+kind: train
+name: kto
+model:
+  catalog_id: tiny-qwen2
+backend: hf_peft
+method: kto
+# init_from_run: <run ID of a finished SFT run of this model>
+training:
+  batch_size: 2
+  learning_rate: 2.0e-5
+kto:
+  beta: 0.1

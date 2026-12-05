@@ -117,6 +117,13 @@ decisive reviews the fine-tuned model still needs at least 9 wins. `report.md`, 
 that the verdict is weaker evidence. A config without `evidence_level` (from before levels
 existed) is `custom` when its thresholds differ from the standard ones, otherwise `standard`.
 
+### Per task
+
+When the test set has more than one category, `report.md` adds "Per task: automatic checks and
+word overlap": each task's pass rate for both models and their word overlap with the approved
+answers. `metrics.json` holds the same figures as `per_category_checks`. This is information
+only; the verdict's per-category rule (blind review) is unchanged.
+
 ## Re-using a test set
 
 If any test items were already in an earlier evaluation, the report and the verdict say how many

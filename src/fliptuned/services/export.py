@@ -53,11 +53,14 @@ HOW_TO_USE = {
     "hf_peft": (
         "Load the base model (repo at revision) with Transformers, then "
         "peft.PeftModel.from_pretrained(model, 'adapter'). Build prompts with the model's chat "
-        "template (with chat_template_kwargs) and exactly this system_prompt."
+        "template (with chat_template_kwargs) and exactly this system_prompt. If task_instructions is "
+        "not empty, the user message is the task's instruction, a blank line, then the question."
     ),
     "mlx": (
         "mlx_lm.load(<base model folder>, adapter_path='adapter'). Build prompts with the model's "
-        "chat template (with chat_template_kwargs) and exactly this system_prompt."
+        "chat template (with chat_template_kwargs) and exactly this system_prompt. If "
+        "task_instructions is not empty, the user message is the task's instruction, a blank "
+        "line, then the question."
     ),
 }
 
@@ -141,6 +144,7 @@ def _export_manifest(run: RunArtifacts, export_id: str, kind: str, files: list[s
         "template_checksum": model.get("template_checksum"),
         "system_prompt": run.system_prompt,
         "system_prompt_sha256": hashlib.sha256(run.system_prompt.encode("utf-8")).hexdigest(),
+        "task_instructions": run.plan.get("task_instructions") or {},
         "files": files,
         "how_to_use": HOW_TO_USE[selection.backend.value],
         "license_note": f"The base model's license ({entry.license}) applies to this export.",

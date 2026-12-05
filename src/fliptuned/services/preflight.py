@@ -14,9 +14,10 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from fliptuned.config.models import Backend, TrainConfig, TrainingOptions
+from fliptuned.dataset.manifest import DatasetManifest
 from fliptuned.diagnostics.backend_select import BackendSelection, EnvironmentProbe
 from fliptuned.diagnostics.checks import Check, CheckStatus
-from fliptuned.errors import ConfigError, NotAvailableError
+from fliptuned.errors import ConfigError, FlipTunedError, NotAvailableError
 from fliptuned.models.catalog import CatalogEntry, get_entry
 from fliptuned.models.compat import compatibility, select_for_entry
 from fliptuned.models.hub import is_cached
@@ -32,6 +33,8 @@ from fliptuned.services.datasets import (
 )
 from fliptuned.services.doctor import default_probe
 from fliptuned.services.review import open_registry
+from fliptuned.services.runs import load_run
+from fliptuned.training.multitask import train_categories, training_order
 from fliptuned.training.plan import StepPlan, plan_steps, resolve_training
 from fliptuned.training.templates import prefix_test
 
@@ -55,6 +58,8 @@ class PreflightContext(BaseModel):
     selection: BackendSelection
     training: TrainingOptions
     plan: dict[str, Any]
+    task_instructions: dict[str, str] = {}
+    init_adapter: str | None = None
 
 
 class PreflightResult(BaseModel):
@@ -75,6 +80,81 @@ def _check(name: str, status: CheckStatus, message: str, fix: str | None = None)
 def _hours(seconds: float) -> str:
     minutes = int(seconds // 60)
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{max(minutes, 1)} min"
+
+
+KTO_MIN_UNDESIRABLE = 10
+PREFERENCE_MAX_LR = 5e-5
+
+
+def _method_checks(
+    config: TrainConfig,
+    selection: BackendSelection,
+    training: TrainingOptions,
+    manifest: DatasetManifest | None,
+) -> list[Check]:
+    """Checks for the KTO and GRPO methods (SFT needs none)."""
+    W, F = CheckStatus.WARN, CheckStatus.FAIL
+    if config.method == "sft":
+        return []
+    name = config.method.upper()
+    out: list[Check] = []
+    if selection.backend is not Backend.HF_PEFT:
+        out.append(
+            _check(
+                "method",
+                F,
+                f"{name} runs on the Transformers + PEFT backend only (mlx-lm has no {name}).",
+                "Set backend: hf_peft.",
+            )
+        )
+    if config.method == "kto":
+        if training.batch_size < 2:
+            out.append(
+                _check(
+                    "batch_size",
+                    F,
+                    "KTO needs training.batch_size of at least 2 (its KL estimate compares "
+                    "examples in a batch).",
+                    "Set training.batch_size to 2.",
+                )
+            )
+        if manifest is not None:
+            n_bad = (manifest.preference or {}).get("kto_undesirable", 0)
+            fix = (
+                "Rebuild the dataset with preference.kto_undesirable_from_rejected: true, and "
+                "reject some answers in Review."
+            )
+            if n_bad == 0:
+                out.append(_check("kto_data", F, "The dataset has no undesirable examples.", fix))
+            else:
+                out.append(
+                    _check(
+                        "kto_data",
+                        W if n_bad < KTO_MIN_UNDESIRABLE else CheckStatus.PASS,
+                        f"{n_bad} undesirable examples (rejected answers) for KTO.",
+                        fix,
+                    )
+                )
+    if training.learning_rate > PREFERENCE_MAX_LR:
+        out.append(
+            _check(
+                "learning_rate",
+                W,
+                f"{name} usually needs a lower learning rate (1e-5 to 5e-5); this run uses "
+                f"{training.learning_rate:g}.",
+                "Set training.learning_rate to 2e-5.",
+            )
+        )
+    if not config.init_from_run:
+        out.append(
+            _check(
+                "init_from_run",
+                W,
+                f"{name} works best after supervised training.",
+                "Set init_from_run to a finished SFT run of this model.",
+            )
+        )
+    return out
 
 
 def run_preflight(
@@ -192,6 +272,16 @@ def run_preflight(
             checks.append(_check("backend", F, exc.message, exc.hint))
     if entry is not None and selection is not None:
         training = resolve_training(config, selection.backend)
+        if config.lora.use_rslora and selection.backend is Backend.MLX:
+            checks.append(
+                _check(
+                    "lora",
+                    F,
+                    "use_rslora is not available on MLX (Apple Silicon).",
+                    "Turn use_rslora off, or set backend: hf_peft.",
+                )
+            )
+        checks += _method_checks(config, selection, training, manifest)
         compat = compatibility(entry, selection, probe)
         estimate = (
             f"estimated {compat.estimate_gb:g} GB of {compat.pool_gb:.1f} GB ({compat.pool})"
@@ -254,6 +344,47 @@ def run_preflight(
                     "Free up disk space on the app home drive.",
                 )
             )
+
+    # ---- starting adapter
+    init_adapter: str | None = None
+    if config.init_from_run:
+        try:
+            start = load_run(paths, config.init_from_run, require_adapter=True)
+        except FlipTunedError as exc:
+            checks.append(_check("init_from_run", F, exc.message, exc.hint))
+        else:
+            problems = []
+            if start.catalog_id != config.model.catalog_id:
+                problems.append(
+                    f"it fine-tuned '{start.catalog_id}', not '{config.model.catalog_id}'"
+                )
+            if start.selection.backend is not Backend.HF_PEFT:
+                problems.append("its adapter was trained with MLX")
+            if selection is not None and selection.backend is not Backend.HF_PEFT:
+                problems.append(
+                    f"this run would use {selection.backend.value}; set backend: hf_peft"
+                )
+            if problems:
+                checks.append(
+                    _check(
+                        "init_from_run",
+                        F,
+                        f"Can't start from run {config.init_from_run}: "
+                        + "; ".join(problems)
+                        + ".",
+                        "Pick a finished hf_peft run of the same model.",
+                    )
+                )
+            else:
+                init_adapter = str(start.adapter)
+                checks.append(
+                    _check(
+                        "init_from_run",
+                        P,
+                        f"Starts from run {config.init_from_run}'s adapter; its LoRA settings are "
+                        "used, not the ones in this config.",
+                    )
+                )
 
     # ---- template prefix test on real samples
     if entry is not None and folder is not None:
@@ -318,7 +449,36 @@ def run_preflight(
                 )
             )
         try:
-            plan = plan_steps(selection.backend, manifest.counts.partitions["train"], training)
+            n_dataset = manifest.counts.partitions["train"]
+            n_train = len(training_order(Path(folder), config.multitask, training.seed, n_dataset))
+            if config.multitask.balance != "natural":
+                one_task = len(set(train_categories(Path(folder)))) < 2
+                checks.append(
+                    _check(
+                        "multitask",
+                        W if one_task else P,
+                        "Only one task: balancing changes nothing."
+                        if one_task
+                        else f"Task balance: {n_train} training examples per epoch after "
+                        f"balancing (dataset: {n_dataset}).",
+                    )
+                )
+            if config.method == "kto":
+                n_train += (manifest.preference or {}).get("kto_undesirable", 0)
+            if config.method == "grpo":
+                g = config.grpo
+                plan = StepPlan(
+                    backend=selection.backend.value,
+                    train_examples=n_train,
+                    updates_per_epoch=g.max_steps,
+                    total_updates=g.max_steps,
+                    eval_every_updates=training.eval_every_steps,
+                    note=f"GRPO: {g.max_steps} optimizer updates (grpo.max_steps), "
+                    f"{g.num_generations} answers per question; checkpoints every "
+                    f"{training.eval_every_steps} updates, no validation",
+                )
+            else:
+                plan = plan_steps(selection.backend, n_train, training)
             checks.append(
                 _check(
                     "steps",
@@ -327,7 +487,8 @@ def run_preflight(
                     f"({plan.updates_per_epoch} per epoch); {plan.note}.",
                 )
             )
-            if training.eval_every_steps > plan.total_updates:
+            grpo = config.method == "grpo"
+            if not grpo and training.eval_every_steps > plan.total_updates:
                 checks.append(
                     _check(
                         "validation",
@@ -337,7 +498,17 @@ def run_preflight(
                         f"Set training.eval_every_steps to {max(1, plan.total_updates // 4)} or less.",
                     )
                 )
-            if selection.device == "cpu" and entry is not None:
+            if grpo and selection.device == "cpu":
+                checks.append(
+                    _check(
+                        "grpo_cpu",
+                        W,
+                        f"GRPO generates {config.grpo.num_generations} answers per question at "
+                        "every step: on a CPU this is very slow.",
+                        "Use an NVIDIA GPU, or a small model and few grpo.max_steps.",
+                    )
+                )
+            if not grpo and selection.device == "cpu" and entry is not None:
                 examples = (
                     plan.total_updates * training.grad_accumulation_steps * training.batch_size
                 )
@@ -365,6 +536,8 @@ def run_preflight(
             selection=selection,
             training=training,
             plan=plan.__dict__,
+            task_instructions=dict(manifest.task_instructions),
+            init_adapter=init_adapter,
         )
     return PreflightResult(
         ok=ok,

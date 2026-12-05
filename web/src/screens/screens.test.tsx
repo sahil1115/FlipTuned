@@ -87,6 +87,31 @@ describe("Dataset build form", () => {
     expect(container.querySelector("[role=alert]")).not.toBeNull();
   });
 
+  it("sends task instructions and the KTO option when filled in", async () => {
+    let posted: unknown = null;
+    mockServer({
+      ...BASE_ROUTES,
+      "POST /api/datasets": (_url: URL, sent: string) => {
+        posted = JSON.parse(sent);
+        return { status: 422, body: { error: { message: "stop here" } } };
+      },
+    });
+    wrap(<Dataset />);
+    await userEvent.type(await screen.findByLabelText("Name"), "mt");
+    await waitFor(() => expect(screen.getByRole("option", { name: /Tiny/ })).toBeInTheDocument());
+    await userEvent.selectOptions(screen.getByLabelText("Model"), "tiny-qwen2");
+    await userEvent.type(screen.getByLabelText("Task instructions"), "coding: Code first.");
+    await userEvent.click(screen.getByLabelText(/undesirable examples/));
+    await userEvent.click(screen.getByRole("button", { name: "Build dataset" }));
+    await waitFor(() => expect(posted).not.toBeNull());
+    expect(posted).toMatchObject({
+      config: {
+        multitask: { task_instructions: { coding: "Code first." } },
+        preference: { kto_undesirable_from_rejected: true },
+      },
+    });
+  });
+
   it("fills the split from a dataset-size preset and estimates the counts", async () => {
     const calls = mockServer(BASE_ROUTES);
     wrap(<Dataset />);

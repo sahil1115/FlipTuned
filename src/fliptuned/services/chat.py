@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field, ValidationError
 from fliptuned.config.app_home import AppPaths, resolve_app_home
 from fliptuned.errors import FlipTunedError, NotAvailableError
 from fliptuned.inference.chat import reply_stream, validate_turns
+from fliptuned.inference.prompting import with_task_instruction
 from fliptuned.jobs.state import TERMINAL, JobStatus, JobType
 from fliptuned.jobs.worker import CANCEL_FILE, JobCancelled, JobContext, job_dir
 from fliptuned.models.catalog import get_entry
@@ -93,6 +94,11 @@ class ReplyOptions(BaseModel):
     seed: int | None = Field(
         default=None, description="Sampling only. The same seed repeats the same reply."
     )
+    task: str | None = Field(
+        default=None,
+        description="Task (category) whose instruction goes before each of your messages, as in "
+        "training. Empty = none.",
+    )
 
 
 class ChatInfo(BaseModel):
@@ -104,6 +110,9 @@ class ChatInfo(BaseModel):
     precision: str
     idle_timeout_s: float
     job: JobInfo
+    tasks: list[str] = Field(
+        default_factory=list, description="Tasks this run was trained with (multi-task)."
+    )
 
 
 def _paths(home: str | None) -> AppPaths:
@@ -255,6 +264,7 @@ def start_chat(request: ChatRequest, *, detach: bool) -> ChatSession:
         precision=selection.precision,
         idle_timeout_s=idle,
         job=job,
+        tasks=sorted((run.plan.get("task_instructions") or {}).keys()),
     )
     thread = None
     if not detach:
@@ -369,7 +379,20 @@ def serve_chat(ctx: JobContext) -> dict[str, Any]:
                     with contextlib.suppress(OSError):
                         _send(conn, {"type": "error", "message": "Invalid reply settings."})
                     continue
-                reply_config = generation.model_copy(update=options.model_dump())
+                instructions = run.plan.get("task_instructions") or {}
+                if options.task is not None and options.task not in instructions:
+                    with contextlib.suppress(OSError):
+                        _send(conn, {"type": "error", "message": "Unknown task."})
+                    continue
+                if options.task is not None:
+                    instruction = instructions[options.task]
+                    turns = [
+                        {**t, "content": with_task_instruction(instruction, t["content"])}
+                        if t["role"] == "user"
+                        else t
+                        for t in turns
+                    ]
+                reply_config = generation.model_copy(update=options.model_dump(exclude={"task"}))
                 requests += 1
                 try:
                     for piece in reply_stream(

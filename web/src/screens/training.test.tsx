@@ -146,6 +146,47 @@ describe("Training config", () => {
     });
   });
 
+  it("lets the user choose the fine-tuning technique in the beginner view", async () => {
+    let posted: { config: Record<string, unknown> } | null = null;
+    const run = (id: string, model: string, backend: string) => ({ id, status: "succeeded", model_id: model, backend, config_name: `cfg-${id}` });
+    mockServer({
+      ...ROUTES,
+      "GET /api/history": [run("run_a", "tiny-qwen2", "hf_peft"), run("run_b", "other", "hf_peft"), run("run_c", "tiny-qwen2", "mlx")],
+      "POST /api/configs": (_url: URL, sent: string) => {
+        posted = JSON.parse(sent);
+        return { body: { id: 3, name: "cfg", version: 1, created: true } };
+      },
+    });
+    wrap(<TrainingConfig />);
+    await screen.findByText(/Auto → hf_peft/);
+    expect(screen.getByText("Fine-tuning technique")).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Name"), "cfg");
+    await waitFor(() => expect(screen.getByRole("option", { name: /Tiny Qwen2/ })).toBeInTheDocument());
+    await userEvent.selectOptions(screen.getByLabelText("Model"), "tiny-qwen2");
+    await userEvent.click(screen.getByLabelText(/^KTO:/));
+    expect(screen.getByText(/Batch size set to 2/)).toBeInTheDocument();
+    const start = screen.getByLabelText("Start from");
+    await waitFor(() => expect(within(start).getAllByRole("option")).toHaveLength(2));
+    await userEvent.selectOptions(start, "run_a");
+    await userEvent.click(screen.getByText("Advanced settings"));
+    expect(screen.getByLabelText(/^beta/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posted).not.toBeNull());
+    expect(posted!.config).toMatchObject({ method: "kto", init_from_run: "run_a", training: { batch_size: 2 } });
+  });
+
+  it("greys out what Apple Silicon (MLX) can't run", async () => {
+    const mlx = { backend: "mlx", device: "apple_gpu", precision: "model", reason: "Apple Silicon" };
+    mockServer({ ...ROUTES, "GET /api/history": [], "GET /api/training-choices": { ...ROUTES["GET /api/training-choices"], auto: mlx } });
+    wrap(<TrainingConfig />);
+    await screen.findByText(/Auto → mlx/);
+    expect(screen.getByLabelText(/^KTO:/)).toBeDisabled();
+    expect(screen.getByLabelText(/^GRPO:/)).toBeDisabled();
+    expect(screen.getByLabelText(/rsLoRA/)).toBeDisabled();
+    expect(screen.getByLabelText("Start from")).toBeDisabled();
+    expect(screen.getByLabelText(/^Supervised/)).toBeEnabled();
+  });
+
   it("duplicates a saved config under a new name", async () => {
     let body: unknown = null;
     mockServer({

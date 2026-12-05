@@ -74,6 +74,7 @@ class RunSummary(BaseModel):
     verdict: RunVerdict | None = Field(description="The latest scored evaluation.")
     evaluations: int
     exports: int
+    method: str = Field(default="sft", description="sft, kto or grpo.")
 
 
 class RunFilter(BaseModel):
@@ -120,6 +121,7 @@ def _summary(conn, row) -> RunSummary:
         verdict=verdict,
         evaluations=evaluations,
         exports=int(exports[0]),
+        method=meta.get("method", "sft"),
     )
 
 

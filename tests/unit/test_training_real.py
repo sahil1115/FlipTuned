@@ -144,3 +144,53 @@ def test_cuda_training_job(tmp_path: Path) -> None:
     out = _cancel_resume_finish(tmp_path, "tiny-qwen2", {"backend": "hf_peft", "device": "cuda"})
     assert out["meta"]["device"] == "cuda"
     print(f"\npeak memory: {out['result'].peak_memory_gb} GB")
+
+
+def _train_method(tmp_path: Path, method_config: dict, dataset_extra: dict | None = None):
+    """Build a dataset and run one training job with a non-default method (tiny model, CPU)."""
+    home = tmp_path / "home"
+    ingest_samples(home)
+    data = yaml.safe_load(SAMPLE_DATASET.read_text(encoding="utf-8"))
+    data.update(name="method", **(dataset_extra or {}))
+    dataset = tmp_path / "dataset.yaml"
+    dataset.write_text(yaml.safe_dump(data), encoding="utf-8")
+    build_dataset(
+        BuildDatasetRequest(config_path=str(dataset), home=str(home), allow_download=True)
+    )
+    config = {
+        "kind": "train",
+        "name": "method",
+        "model": {"catalog_id": "tiny-qwen2"},
+        "backend": "hf_peft",
+        "device": "cpu",
+        "preset": "quick",
+        **method_config,
+    }
+    config_path = tmp_path / "train.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    request = training_service.TrainRequest(
+        config_path=str(config_path), home=str(home), allow_download=True
+    )
+    start = training_service.start_training(request, detach=False)
+    final = jobs_service.run_inline(str(home), start.job.id)
+    assert final.status == "succeeded", final.error_summary
+    return jobs_service.job_result(str(home), start.job.id, training_service.TrainOutcome).result
+
+
+@pytest.mark.slow
+def test_kto_training_job(tmp_path: Path) -> None:
+    """Phase 7: never run on the development machine (unit tests only); for others to run."""
+    result = _train_method(
+        tmp_path,
+        {"method": "kto", "training": {"batch_size": 2, "learning_rate": 2.0e-5}},
+        {"preference": {"kto_undesirable_from_rejected": True}},
+    )
+    assert result.status == "completed" and result.adapter_path
+
+
+@pytest.mark.slow
+def test_grpo_training_job(tmp_path: Path) -> None:
+    """Phase 7: never run on the development machine (unit tests only); for others to run."""
+    grpo = {"max_steps": 2, "num_generations": 2, "max_completion_length": 16}
+    result = _train_method(tmp_path, {"method": "grpo", "grpo": grpo})
+    assert result.status == "completed" and result.adapter_path and result.steps_done == 2

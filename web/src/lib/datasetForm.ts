@@ -11,6 +11,8 @@ export interface DatasetForm {
   maxSeqLength: number;
   allowDownload: boolean;
   overwrite: boolean;
+  taskInstructions: string; // "category: instruction" per line
+  ktoFromRejected: boolean;
 }
 
 export const DEFAULT_FORM: DatasetForm = {
@@ -24,9 +26,27 @@ export const DEFAULT_FORM: DatasetForm = {
   maxSeqLength: 1024,
   allowDownload: false,
   overwrite: false,
+  taskInstructions: "",
+  ktoFromRejected: false,
 };
 
 export type FormErrors = Partial<Record<keyof DatasetForm | "split", string>>;
+
+/** "category: instruction" lines → the dataset's task instructions (multi-task). */
+export function parseTaskInstructions(text: string): { value: Record<string, string>; error?: string } {
+  const value: Record<string, string> = {};
+  for (const [n, raw] of text.split("\n").entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const at = line.indexOf(":");
+    const category = at > 0 ? line.slice(0, at).trim() : "";
+    const instruction = at > 0 ? line.slice(at + 1).trim() : "";
+    if (!category || !instruction) return { value, error: `Line ${n + 1}: write "category: instruction".` };
+    if (category in value) return { value, error: `Line ${n + 1}: "${category}" appears twice.` };
+    value[category] = instruction;
+  }
+  return { value };
+}
 
 export function validateDatasetForm(form: DatasetForm): FormErrors {
   const errors: FormErrors = {};
@@ -41,6 +61,8 @@ export function validateDatasetForm(form: DatasetForm): FormErrors {
     errors.split = "Train, valid and test must add up to 1.";
   }
   if (!Number.isInteger(form.seed)) errors.seed = "The seed is a whole number.";
+  const tasks = parseTaskInstructions(form.taskInstructions);
+  if (tasks.error) errors.taskInstructions = tasks.error;
   if (!Number.isInteger(form.maxSeqLength) || form.maxSeqLength < 64 || form.maxSeqLength > 32768) {
     errors.maxSeqLength = "Use a whole number of tokens between 64 and 32768.";
   }
@@ -48,6 +70,7 @@ export function validateDatasetForm(form: DatasetForm): FormErrors {
 }
 
 export function datasetConfig(form: DatasetForm): Record<string, unknown> {
+  const tasks = parseTaskInstructions(form.taskInstructions).value;
   return {
     name: form.name.trim(),
     model_catalog_id: form.model,
@@ -55,5 +78,8 @@ export function datasetConfig(form: DatasetForm): Record<string, unknown> {
     split: { train: form.train, valid: form.valid, test: form.test },
     seed: form.seed,
     max_seq_length: form.maxSeqLength,
+    // Only when used, so a default build keeps its dataset ID.
+    ...(Object.keys(tasks).length ? { multitask: { task_instructions: tasks } } : {}),
+    ...(form.ktoFromRejected ? { preference: { kto_undesirable_from_rejected: true } } : {}),
   };
 }

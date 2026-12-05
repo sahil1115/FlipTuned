@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/api/doctor": {
@@ -3034,6 +3034,14 @@
           },
           "job": {
             "$ref": "#/components/schemas/JobInfo"
+          },
+          "tasks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tasks",
+            "description": "Tasks this run was trained with (multi-task)."
           }
         },
         "type": "object",
@@ -5298,6 +5306,25 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Plan"
+          },
+          "task_instructions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Task Instructions",
+            "default": {}
+          },
+          "init_adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Init Adapter"
           }
         },
         "type": "object",
@@ -5562,6 +5589,18 @@
             ],
             "title": "Seed",
             "description": "Sampling only. The same seed repeats the same reply."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task",
+            "description": "Task (category) whose instruction goes before each of your messages, as in training. Empty = none."
           }
         },
         "type": "object",
@@ -6514,6 +6553,12 @@
           "exports": {
             "type": "integer",
             "title": "Exports"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method",
+            "description": "sft, kto or grpo.",
+            "default": "sft"
           }
         },
         "type": "object",

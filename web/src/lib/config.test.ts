@@ -9,6 +9,7 @@ import {
   NEW_FORM,
   presetValue,
   type Presets,
+  techniqueSupport,
   trainConfig,
   validateTrainingForm,
 } from "./trainingForm";
@@ -33,7 +34,17 @@ describe("schema fields", () => {
     expect(field("training.hf_peft.target_modules").kind).toBe("list");
     expect(field("dataset_id")).toMatchObject({ kind: "string", nullable: true });
     expect(field("backend")).toMatchObject({ kind: "enum", options: ["auto", "mlx", "hf_peft"] });
-    expect(schemaGroups(schema).map((g) => g.path)).toEqual(["model", "training", "training.mlx", "training.hf_peft", "lora"]);
+    expect(schemaGroups(schema).map((g) => g.path)).toEqual([
+      "model",
+      "training",
+      "training.mlx",
+      "training.hf_peft",
+      "lora",
+      "multitask",
+      "kto",
+      "grpo",
+      "grpo.rewards",
+    ]);
   });
 
   it("validates input against the schema's limits", () => {
@@ -112,6 +123,11 @@ describe("training form", () => {
       preset: "thorough",
       hardware: "mlx:apple_gpu",
       precision: "auto",
+      method: "sft",
+      adapter: "lora",
+      rslora: false,
+      initFromRun: "",
+      balance: false,
       overrides: { "training.patience": "7", "training.hf_peft.target_modules": "q_proj, v_proj" },
     });
     expect(trainConfig(form, fields)).toEqual(saved);
@@ -132,5 +148,44 @@ describe("routes", () => {
     expect(routePath(href)).toBe("/preflight");
     expect(routeParams(href).get("config")).toBe("a b");
     expect(routePath("")).toBe("/");
+  });
+});
+
+describe("fine-tuning techniques", () => {
+  const base = { ...NEW_FORM, name: "c", model: "tiny-qwen2" };
+
+  it("sends nothing new for the defaults, and every chosen technique otherwise", () => {
+    const plain = trainConfig(base, fields);
+    for (const key of ["method", "lora", "init_from_run", "multitask"]) expect(plain).not.toHaveProperty(key);
+    const chosen = trainConfig(
+      { ...base, method: "kto", adapter: "dora", rslora: true, initFromRun: "run_1", balance: true },
+      fields,
+    );
+    expect(chosen).toMatchObject({
+      method: "kto",
+      lora: { variant: "dora", use_rslora: true },
+      init_from_run: "run_1",
+      multitask: { balance: "temperature" },
+    });
+  });
+
+  it("never sends settings of a technique that isn't chosen", () => {
+    const stale = { ...base, overrides: { "kto.beta": "0.3" } };
+    expect(trainConfig(stale, fields)).not.toHaveProperty("kto");
+    expect(trainConfig({ ...stale, method: "kto" }, fields)).toMatchObject({ kto: { beta: 0.3 } });
+    expect(advancedFields(fields, base).some((f) => f.path.startsWith("kto."))).toBe(false);
+    expect(advancedFields(fields, { ...base, method: "kto" }).some((f) => f.path === "kto.beta")).toBe(true);
+  });
+
+  it("reads the techniques back from a saved config", () => {
+    const config = { name: "c", model: { catalog_id: "m" }, method: "grpo", lora: { variant: "dora", use_rslora: true }, init_from_run: "run_9", multitask: { balance: "temperature" } };
+    expect(formFromConfig(config, fields)).toMatchObject({ method: "grpo", adapter: "dora", rslora: true, initFromRun: "run_9", balance: true });
+  });
+
+  it("knows what MLX can't run", () => {
+    expect(techniqueSupport("mlx")).toEqual({ kto: false, grpo: false, rslora: false, startFrom: false });
+    expect(techniqueSupport("hf_peft")).toEqual({ kto: true, grpo: true, rslora: true, startFrom: true });
+    expect(validateTrainingForm({ ...base, method: "kto" }, fields, "mlx").technique).toContain("Apple Silicon");
+    expect(validateTrainingForm({ ...base, method: "kto" }, fields, "hf_peft").technique).toBeUndefined();
   });
 });

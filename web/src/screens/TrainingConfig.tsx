@@ -7,7 +7,7 @@ import { useState } from "react";
 import { api, type Schemas, unwrap } from "../api/client";
 import { useReportError } from "../App";
 import { Badge, Button, Card, ErrorPanel, Field, inputClass, Spinner } from "../components/ui";
-import { useDatasets, useSettings } from "../lib/queries";
+import { useDatasets, useHistory, useSettings } from "../lib/queries";
 import { routeHref } from "../lib/route";
 import { formatValue, type JsonSchema, type SchemaField, schemaFields, schemaGroups } from "../lib/schema";
 import {
@@ -19,6 +19,7 @@ import {
   NEW_FORM,
   presetValue,
   type Presets,
+  techniqueSupport,
   trainConfig,
   type TrainingForm,
   validateTrainingForm,
@@ -250,7 +251,12 @@ function ConfigForm({
   const client = useQueryClient();
   const report = useReportError();
 
-  const errors = validateTrainingForm(form, fields);
+  const history = useHistory({ status: "succeeded" });
+  const { backend } = hardwareParts(form.hardware);
+  const effectiveBackend = backend !== "auto" ? backend : (choices.data?.auto?.backend ?? "hf_peft");
+  const support = techniqueSupport(effectiveBackend);
+  const startRuns = (history.data ?? []).filter((r) => r.model_id === form.model && r.backend === "hf_peft");
+  const errors = validateTrainingForm(form, fields, effectiveBackend);
   const shown = (path: string) => (submitted || form.overrides[path] !== undefined ? errors[path] : undefined);
   const set = <K extends keyof TrainingForm>(key: K, value: TrainingForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const override = (path: string, raw: string | undefined) =>
@@ -261,8 +267,7 @@ function ConfigForm({
       return { ...f, overrides };
     });
 
-  const { backend } = hardwareParts(form.hardware);
-  const presetBackend = backend !== "auto" ? backend : (choices.data?.auto?.backend ?? "hf_peft");
+  const presetBackend = effectiveBackend;
   const presets = choices.data?.presets as Presets | undefined;
   const effective = (field: SchemaField) => presetValue(field, presets, presetBackend, form.preset);
   const trainable = (models.data?.models ?? []).filter((m) => m.trainable);
@@ -343,6 +348,16 @@ function ConfigForm({
           )}
         </div>
         <BackendLine choices={choices.data} error={choices.error} hardware={form.hardware} precision={form.precision} />
+        <TechniqueFields
+          form={form}
+          support={support}
+          startRuns={startRuns}
+          error={errors.technique}
+          set={set}
+          onKto={() => {
+            if (form.overrides["training.batch_size"] === undefined) override("training.batch_size", "2");
+          }}
+        />
 
         <details className="rounded-md border border-slate-200 p-3 dark:border-slate-700">
           <summary className="cursor-pointer text-sm font-medium">Advanced settings</summary>
@@ -352,7 +367,7 @@ function ConfigForm({
               .filter((g) => g.path !== "model")
               .concat([{ path: "", description: "Prompt" }])
               .map((group) => {
-                const inGroup = advancedFields(fields).filter((f) => f.group === group.path);
+                const inGroup = advancedFields(fields, form).filter((f) => f.group === group.path);
                 if (!inGroup.length) return null;
                 return (
                   <fieldset key={group.path} className="grid gap-3 md:grid-cols-3">
@@ -401,6 +416,113 @@ function ConfigForm({
         </div>
       </form>
     </Card>
+  );
+}
+
+const MLX_NOTE = " Not available on Apple Silicon (MLX).";
+
+function TechniqueFields({
+  form,
+  support,
+  startRuns,
+  error,
+  set,
+  onKto,
+}: {
+  form: TrainingForm;
+  support: ReturnType<typeof techniqueSupport>;
+  startRuns: Schemas["RunSummary"][];
+  error: string | undefined;
+  set: <K extends keyof TrainingForm>(key: K, value: TrainingForm[K]) => void;
+  onKto: () => void;
+}) {
+  const methods = [
+    { value: "sft", label: "Supervised (SFT): learns your approved answers. Start here.", enabled: true },
+    {
+      value: "kto",
+      label:
+        "KTO: also learns from answers you rejected in Review. Needs a dataset built with 'rejected answers for KTO' (Dataset screen) and batch size 2 or more.",
+      enabled: support.kto,
+    },
+    {
+      value: "grpo",
+      label:
+        "GRPO: writes several answers per question and learns from automatic checks (format, syntax, overlap with your answer; code is never run). Slow without an NVIDIA GPU.",
+      enabled: support.grpo,
+    },
+  ] as const;
+  return (
+    <fieldset aria-labelledby="tc-technique" className="space-y-3 rounded-md border border-slate-200 p-3 dark:border-slate-700">
+      <legend id="tc-technique" className="px-1 text-sm font-semibold">
+        Fine-tuning technique
+      </legend>
+      <div role="radiogroup" aria-label="Method" className="space-y-1 text-sm">
+        {methods.map((m) => (
+          <label key={m.value} className={`flex items-start gap-2 ${m.enabled ? "" : "opacity-60"}`}>
+            <input
+              type="radio"
+              name="tc-method"
+              value={m.value}
+              checked={form.method === m.value}
+              disabled={!m.enabled}
+              onChange={() => {
+                set("method", m.value);
+                if (m.value === "kto") onKto();
+              }}
+            />
+            <span>
+              {m.label}
+              {m.enabled ? "" : MLX_NOTE}
+            </span>
+          </label>
+        ))}
+      </div>
+      {form.method === "kto" && form.overrides["training.batch_size"] === "2" && (
+        <p className="text-xs text-slate-600 dark:text-slate-400">Batch size set to 2 (KTO needs at least 2).</p>
+      )}
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Adapter" htmlFor="tc-adapter" hint="LoRA trains small extra weights; DoRA is a variant that often does better at low ranks.">
+          <select id="tc-adapter" className={inputClass} value={form.adapter} onChange={(e) => set("adapter", e.target.value as "lora" | "dora")}>
+            <option value="lora">LoRA (default)</option>
+            <option value="dora">DoRA: often better at low ranks; slower, a little more memory</option>
+          </select>
+        </Field>
+        <Field
+          label="Start from"
+          htmlFor="tc-start"
+          hint={`Recommended for KTO and GRPO: start from a finished supervised run of this model.${support.startFrom ? "" : MLX_NOTE}`}
+        >
+          <select
+            id="tc-start"
+            className={inputClass}
+            value={form.initFromRun}
+            disabled={!support.startFrom}
+            onChange={(e) => set("initFromRun", e.target.value)}
+          >
+            <option value="">The base model (new adapter)</option>
+            {startRuns.map((r) => (
+              <option key={r.id} value={r.id}>
+                {`${r.config_name ?? r.id} (${r.id})`}
+              </option>
+            ))}
+            {form.initFromRun && !startRuns.some((r) => r.id === form.initFromRun) && <option value={form.initFromRun}>{form.initFromRun}</option>}
+          </select>
+        </Field>
+      </div>
+      <label className={`flex items-center gap-2 text-sm ${support.rslora ? "" : "opacity-60"}`}>
+        <input type="checkbox" checked={form.rslora} disabled={!support.rslora} onChange={(e) => set("rslora", e.target.checked)} />
+        Rank-stabilized scaling (rsLoRA): steadier at high ranks{support.rslora ? "" : `.${MLX_NOTE}`}
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={form.balance} onChange={(e) => set("balance", e.target.checked)} />
+        Balance tasks: repeat examples of smaller tasks (categories) so they aren't drowned out
+      </label>
+      {error && (
+        <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }
 

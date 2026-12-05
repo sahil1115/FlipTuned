@@ -54,6 +54,7 @@ def render_report(
     limitations: list[str],
     overlap: dict[str, float] | None = None,
     evidence_level: str = "standard",
+    per_category: list[dict[str, Any]] | None = None,
 ) -> str:
     m = metrics
     out = [
@@ -113,6 +114,24 @@ def render_report(
             f"| {cat.category} | {cat.items} | {cat.judged} | {cat.wins} | {cat.losses} | "
             f"{cat.ties} | {'—' if share is None else f'{share:.0%}'} |"
         )
+    if per_category and len(per_category) > 1:
+        out += [
+            "",
+            "## Per task: automatic checks and word overlap",
+            "",
+            "| Task | Items | Checks passed (base → tuned) | Word overlap (base → tuned) |",
+            "|---|---|---|---|",
+        ]
+        for row in per_category:
+            words = (
+                "—"
+                if row["base_overlap"] is None
+                else f"{row['base_overlap']:.2f} → {row['tuned_overlap']:.2f}"
+            )
+            out.append(
+                f"| {row['category']} | {row['items']} | {row['base_pass']:.1f}% → "
+                f"{row['tuned_pass']:.1f}% | {words} |"
+            )
     out += ["", "## Automatic checks (test set)", "", *_checks_table(m.deterministic), ""]
     out += ["## General-regression set", ""]
     if m.regression_set is None:

@@ -226,6 +226,28 @@ function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
             />
           </Field>
         </fieldset>
+        <details className="rounded-md border border-slate-200 p-3 dark:border-slate-700">
+          <summary className="cursor-pointer text-sm font-medium">Several tasks and KTO (optional)</summary>
+          <div className="mt-3 space-y-3">
+            <Field
+              label="Task instructions"
+              htmlFor="ds-tasks"
+              error={shownErrors.taskInstructions}
+              hint="One per line: category: instruction. Questions in that category get the instruction first; chat and evaluation use it too."
+            >
+              <textarea
+                id="ds-tasks"
+                className={`${inputClass} min-h-20`}
+                value={form.taskInstructions}
+                onChange={(e) => set("taskInstructions", e.target.value)}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.ktoFromRejected} onChange={(e) => set("ktoFromRejected", e.target.checked)} />
+              Also write rejected answers as undesirable examples (for KTO training)
+            </label>
+          </div>
+        </details>
         {shownErrors.split && (
           <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">
             {shownErrors.split}

@@ -69,6 +69,11 @@ step of the workflow can be done here without the CLI:
   anything is sent.
 - **Download the tokenizer:** tick this if the model's tokenizer isn't on this computer yet.
 
+- **Several tasks and KTO** (optional, collapsed): task instructions, one per line as
+  `category: instruction`, put before the questions of that category; and "Also write rejected
+  answers as undesirable examples (for KTO training)". Neither is sent unless you use it, so a plain
+  build keeps its dataset ID.
+
 After the build:
 - **Warnings:** for example a small test set, one group dominating a split, the same question
   with different approved answers, or a category with no test examples.
@@ -99,6 +104,17 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
 - **Beginner view** (what you see first): name, model, dataset (the most recent one if you don't
   pick), preset (quick / standard / thorough) and max epochs. Under them, the backend Auto picks on
   this machine, and why.
+- **Fine-tuning technique** (also in the beginner view; see `docs/training-methods.md`):
+  - **Method:** Supervised (SFT, the default), KTO or GRPO, each with what it needs. Picking KTO
+    sets the batch size to 2 if you haven't set one.
+  - **Adapter:** LoRA or DoRA.
+  - **Rank-stabilized scaling (rsLoRA).**
+  - **Start from:** the base model, or a finished run of the same model (Transformers + PEFT).
+  - **Balance tasks:** repeat examples of smaller categories.
+
+  On Apple Silicon (MLX), KTO, GRPO, rsLoRA and Start from are greyed out with the reason.
+  KTO's and GRPO's own settings (beta, generations, reward weights…) appear under Advanced
+  settings only when that method is chosen.
 - **Advanced settings** (collapsed): backend and device, and precision, listing only what this
   machine has (and why the others aren't available), then every training, LoRA and prompt setting.
   Each field shows its explanation and the value it gets from the preset or default. Leave a field
@@ -164,6 +180,8 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   value, the threshold and whether it was met, wins/losses/ties, the sign test, the automatic-check
   and general-coding pass rates for both models, regressions, results by category, the test-set
   size, any note that test results influenced earlier data changes, and the limitations.
+- **Per task:** `report.md` adds a table of each task's automatic-check pass rates and word overlap
+  when the test set has more than one category.
 
 ## Chat
 
@@ -178,6 +196,8 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   (0–1); the page reminds you that varied replies differ from what the evaluation measured. The
   choice applies to each message you send. On the CLI: `chat --sampling --temperature 0.7
   --top-p 0.9 --seed 1`.
+- **Task** (only for runs trained with task instructions): puts the chosen task's instruction
+  before each message, exactly as in training. On the CLI: `chat --task <category>`.
 - The model is released after the idle timeout (Settings) without a message; the page says so, and
   you load it again to continue (the conversation starts over). **Close and release the model**
   frees it at once; closing the tab does too. If another job holds the model, the screen names it,
@@ -186,7 +206,8 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
 ## Runs
 
 - **History** of training runs with filters (status, model, run ID or config name) and an option to
-  show archived runs, with the best validation loss and latest verdict.
+  show archived runs, with the training method (SFT, KTO or GRPO), the best validation loss and
+  latest verdict.
 - **Compare:** tick two runs to see their metrics and verdicts side by side and every setting that
   differs in their effective configs (with a note if they used different datasets).
 - Open a run for its **artifacts** (the run folder's files with sizes; text files such as

@@ -18,6 +18,112 @@
       "title": "Device",
       "type": "string"
     },
+    "GrpoOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "num_generations": {
+          "default": 4,
+          "description": "Answers generated per question; rewards are compared within each group. More is steadier but slower.",
+          "maximum": 16,
+          "minimum": 2,
+          "title": "Num Generations",
+          "type": "integer"
+        },
+        "max_completion_length": {
+          "default": 256,
+          "description": "Longest generated answer during training, in tokens.",
+          "maximum": 4096,
+          "minimum": 16,
+          "title": "Max Completion Length",
+          "type": "integer"
+        },
+        "max_steps": {
+          "default": 100,
+          "description": "Optimizer updates to run. GRPO uses this instead of epochs.",
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Max Steps",
+          "type": "integer"
+        },
+        "temperature": {
+          "default": 1.0,
+          "description": "Sampling temperature while generating answers to score.",
+          "exclusiveMinimum": 0,
+          "maximum": 2,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "beta": {
+          "default": 0.0,
+          "description": "KL penalty towards the starting model. 0 (default) needs no reference model and less memory.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Beta",
+          "type": "number"
+        },
+        "rewards": {
+          "$ref": "#/$defs/GrpoRewardWeights",
+          "description": "Weights of the verifiable rewards (they never run generated code)."
+        }
+      },
+      "title": "GrpoOptions",
+      "type": "object"
+    },
+    "GrpoRewardWeights": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": 1.0,
+          "description": "A code block when the approved answer has one; closed fences; not empty.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Format",
+          "type": "number"
+        },
+        "syntax": {
+          "default": 1.0,
+          "description": "Python and JSON blocks parse (they are never run).",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Syntax",
+          "type": "number"
+        },
+        "language": {
+          "default": 0.5,
+          "description": "The code block uses the approved answer's language.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Language",
+          "type": "number"
+        },
+        "no_repetition": {
+          "default": 0.5,
+          "description": "No looping, repeated text.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "No Repetition",
+          "type": "number"
+        },
+        "reference_f1": {
+          "default": 1.0,
+          "description": "Word overlap with the approved answer (token F1).",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Reference F1",
+          "type": "number"
+        },
+        "length": {
+          "default": 0.5,
+          "description": "Not much longer than the approved answer.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Length",
+          "type": "number"
+        }
+      },
+      "title": "GrpoRewardWeights",
+      "type": "object"
+    },
     "HfPeftTrainingOptions": {
       "additionalProperties": false,
       "properties": {
@@ -49,6 +155,21 @@
       "title": "HfPeftTrainingOptions",
       "type": "object"
     },
+    "KtoOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "beta": {
+          "default": 0.1,
+          "description": "How far training may move from the starting model. Lower moves further.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Beta",
+          "type": "number"
+        }
+      },
+      "title": "KtoOptions",
+      "type": "object"
+    },
     "LoraOptions": {
       "additionalProperties": false,
       "properties": {
@@ -62,7 +183,7 @@
         },
         "alpha": {
           "default": 16,
-          "description": "Strength of the adapter. The effective scale is alpha / rank on every backend (MLX receives scale = alpha / rank).",
+          "description": "Strength of the adapter. The effective scale is alpha / rank (alpha / sqrt(rank) with use_rslora); MLX receives scale = alpha / rank.",
           "exclusiveMinimum": 0,
           "title": "Alpha",
           "type": "number"
@@ -74,6 +195,22 @@
           "minimum": 0,
           "title": "Dropout",
           "type": "number"
+        },
+        "variant": {
+          "default": "lora",
+          "description": "'lora' (default) or 'dora' (weight-decomposed LoRA: often better at low ranks, slower and uses somewhat more memory). Works on every backend.",
+          "enum": [
+            "lora",
+            "dora"
+          ],
+          "title": "Variant",
+          "type": "string"
+        },
+        "use_rslora": {
+          "default": false,
+          "description": "Rank-stabilized LoRA: scale = alpha / sqrt(rank) instead of alpha / rank; steadier at high ranks. Transformers + PEFT only (not MLX).",
+          "title": "Use Rslora",
+          "type": "boolean"
         }
       },
       "title": "LoraOptions",
@@ -118,6 +255,31 @@
       ],
       "title": "Precision",
       "type": "string"
+    },
+    "TrainMultiTask": {
+      "additionalProperties": false,
+      "properties": {
+        "balance": {
+          "default": "natural",
+          "description": "'natural' trains on every example once per epoch. 'temperature' repeats examples of smaller tasks (categories) so they aren't drowned out; no example is dropped, and validation and test never change.",
+          "enum": [
+            "natural",
+            "temperature"
+          ],
+          "title": "Balance",
+          "type": "string"
+        },
+        "temperature": {
+          "default": 2.0,
+          "description": "With 'temperature': 1 keeps the natural mix; higher evens the tasks out more.",
+          "maximum": 10.0,
+          "minimum": 1.0,
+          "title": "Temperature",
+          "type": "number"
+        }
+      },
+      "title": "TrainMultiTask",
+      "type": "object"
     },
     "TrainingOptions": {
       "additionalProperties": false,
@@ -226,6 +388,19 @@
       "description": "Dataset build to train on. Empty means the most recent one.",
       "title": "Dataset Id"
     },
+    "init_from_run": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Continue training from a finished run's adapter (same model; Transformers + PEFT backend). Use it to run KTO or GRPO after supervised training. The LoRA settings then come from that adapter.",
+      "title": "Init From Run"
+    },
     "model": {
       "$ref": "#/$defs/ModelRef",
       "description": "The base model."
@@ -263,6 +438,29 @@
     "lora": {
       "$ref": "#/$defs/LoraOptions",
       "description": "LoRA adapter shape."
+    },
+    "multitask": {
+      "$ref": "#/$defs/TrainMultiTask",
+      "description": "How tasks (categories) are mixed while training."
+    },
+    "method": {
+      "default": "sft",
+      "description": "'sft' learns the approved answers (default). 'kto' also learns from answers marked bad (rejected). 'grpo' generates several answers per question and learns from verifiable rewards (format, syntax, overlap with the approved answer). KTO and GRPO run on Transformers + PEFT only and work best after an SFT run (init_from_run); GRPO is slow on a CPU.",
+      "enum": [
+        "sft",
+        "kto",
+        "grpo"
+      ],
+      "title": "Method",
+      "type": "string"
+    },
+    "kto": {
+      "$ref": "#/$defs/KtoOptions",
+      "description": "Settings used only with method 'kto'."
+    },
+    "grpo": {
+      "$ref": "#/$defs/GrpoOptions",
+      "description": "Settings used only with method 'grpo'."
     },
     "system_prompt": {
       "default": "You are a careful technical assistant. Follow the team's answer conventions, do not invent organization-specific facts, and state uncertainty when you are not sure.",

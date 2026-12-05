@@ -199,6 +199,75 @@ def test_seq_length_quarantine_and_truncation(home: Path, tmp_path: Path) -> Non
     assert sum(r.truncated for r in read_index(Path(truncating.path))) == 1
 
 
+def test_task_instructions_prefix_questions(home: Path, tmp_path: Path) -> None:
+    instructions = {"coding": "Answer with code first.", "nosuch": "Never used."}
+    config = dataset_config(tmp_path, name="mt.yaml", multitask={"task_instructions": instructions})
+    result = _build(home, config)
+    folder = Path(result.path)
+    rows = [r for r in read_index(folder) if r.partition == "train"]
+    lines = (folder / "train.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(rows) == len(lines) and any(r.category == "coding" for r in rows)
+    for row, line in zip(sorted(rows, key=lambda r: r.line), lines, strict=True):
+        user = json.loads(line)["messages"][1]["content"]
+        assert user.startswith("Answer with code first.\n\n") == (row.category == "coding")
+    report = validate_dataset(ValidateDatasetRequest(home=str(home), dataset=result.dataset_id))
+    assert not [c.name for c in report.checks if c.status.value == "fail"]
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["task_instructions"] == instructions
+    codes = {w.code for w in result.warnings}
+    assert {"unused_task_instruction", "task_without_instruction"} <= codes
+
+
+def test_kto_undesirable_examples(home: Path, tmp_path: Path) -> None:
+    from fliptuned.config.models import DatasetPreference
+
+    config = dataset_config(
+        tmp_path, name="kto.yaml", preference={"kto_undesirable_from_rejected": True}
+    )
+    folder = Path(_build(home, config).path)
+    lines = (folder / "kto_undesirable.jsonl").read_text(encoding="utf-8").splitlines()
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert len(lines) == manifest["preference"]["kto_undesirable"] > 0
+
+    def questions(text: str) -> set[str]:
+        return {json.loads(line)["messages"][1]["content"] for line in text.splitlines() if line}
+
+    held_out = set()
+    for part in ("valid", "test"):
+        held_out |= questions((folder / f"{part}.jsonl").read_text(encoding="utf-8"))
+    assert not questions("\n".join(lines)) & held_out
+
+    default = Path(_build(home).path)
+    assert not (default / "kto_undesirable.jsonl").exists()
+    assert json.loads((default / "manifest.json").read_text(encoding="utf-8"))["preference"] is None
+
+    # A rejected record with a privacy finding is never used.
+    items = _all_records(home)
+    flagged = next(r for _, r in items if r.privacy_flags)
+    source, rejected = next(
+        (s, r)
+        for s, r in items
+        if r.status is RecordStatus.REJECTED and r.record_type.value == "qa_pair"
+    )
+    secret = rejected.model_copy(update={"id": "x_secret", "privacy_flags": flagged.privacy_flags})
+    on = load_config(SAMPLE_DATASET, DatasetConfig).model_copy(
+        update={"preference": DatasetPreference(kto_undesirable_from_rejected=True)}
+    )
+    plan = plan_dataset([*items, (source, secret)], on, FakeCounter())
+    assert plan.undesirable and all(e.record.id != "x_secret" for e in plan.undesirable)
+
+
+def test_new_dataset_options_leave_dataset_ids_alone() -> None:
+    from fliptuned.config.models import DatasetMultiTask
+    from fliptuned.services.datasets import _fingerprint_config
+
+    config = load_config(SAMPLE_DATASET, DatasetConfig)
+    assert "multitask" not in _fingerprint_config(config)
+    tasks = config.model_copy(update={"multitask": DatasetMultiTask(task_instructions={"a": "b"})})
+    assert "multitask" in _fingerprint_config(tasks)
+    assert "preference" not in _fingerprint_config(config)
+
+
 def test_small_dataset_sample_config_is_valid() -> None:
     path = Path(__file__).resolve().parents[2] / "configs" / "dataset-small.sample.yaml"
     config = load_config(path, DatasetConfig)

@@ -108,6 +108,7 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
   const [decoding, setDecoding] = useState<"greedy" | "sampling">("greedy");
   const [temperature, setTemperature] = useState("0.7");
   const [topP, setTopP] = useState("0.9");
+  const [task, setTask] = useState("");
   const temperatureError =
     decoding === "sampling" && !(Number(temperature) > 0 && Number(temperature) <= 2) ? "Use a number above 0, at most 2." : null;
   const topPError = decoding === "sampling" && !(Number(topP) > 0 && Number(topP) <= 1) ? "Use a number above 0, at most 1." : null;
@@ -154,8 +155,10 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
   async function send() {
     const text = draft.trim();
     if (!text || sending || phase !== "ready" || temperatureError || topPError) return;
-    const generation =
-      decoding === "sampling" ? { decoding, temperature: Number(temperature), top_p: Number(topP) } : { decoding };
+    const generation = {
+      ...(decoding === "sampling" ? { decoding, temperature: Number(temperature), top_p: Number(topP) } : { decoding }),
+      ...(task ? { task } : {}),
+    };
     const before = turns;
     const history: Turn[] = [...before, { role: "user", content: text }];
     setTurns([...history, { role: "assistant", content: "" }]);
@@ -283,6 +286,18 @@ function Conversation({ session, onEnd }: { session: Schemas["ChatInfo"]; onEnd:
             }}
           />
           <div className="flex flex-wrap items-end gap-3">
+            {(session.tasks ?? []).length > 0 && (
+              <Field label="Task" htmlFor="chat-task" hint="Puts the task's instruction before each message, as in training.">
+                <select id="chat-task" className={inputClass} value={task} onChange={(e) => setTask(e.target.value)}>
+                  <option value="">None</option>
+                  {(session.tasks ?? []).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label="Replies" htmlFor="chat-decoding" hint="Exact replies repeat; varied ones differ each time.">
               <select
                 id="chat-decoding"

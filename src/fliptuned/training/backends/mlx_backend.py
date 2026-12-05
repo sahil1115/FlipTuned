@@ -43,6 +43,7 @@ from fliptuned.training.backends.base import (
     TrainSpec,
     write_adapter_marker,
 )
+from fliptuned.training.multitask import training_order
 from fliptuned.training.plan import BestTracker, StepPlan, plan_steps
 from fliptuned.training.templates import prompt_ids, template_checksum
 
@@ -227,7 +228,7 @@ def mlx_lora_config(
     return {
         "model": str(spec.model_dir),
         "train": True,
-        "fine_tune_type": "lora",
+        "fine_tune_type": "dora" if lora.variant == "dora" else "lora",
         "optimizer": "adam",
         "data": str(spec.dataset_dir),
         "seed": t.seed,
@@ -289,6 +290,8 @@ def _mlx_train(backend: MlxBackend, spec: TrainSpec, hooks: TrainHooks) -> Train
         return [json.loads(line) for line in text.split("\n") if line]
 
     train_rows, valid_rows = rows("train"), rows("valid")
+    order = training_order(spec.dataset_dir, spec.config.multitask, training.seed, len(train_rows))
+    train_rows = [train_rows[i] for i in order]
     plan = plan_steps(Backend.MLX, len(train_rows), training)
     assert plan.iterations is not None and plan.steps_per_eval is not None
 

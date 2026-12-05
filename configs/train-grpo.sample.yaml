@@ -1,0 +1,17 @@
+# Sample GRPO training config: generates several answers per training question and learns from
+# verifiable rewards (format, syntax, code language, no repetition, overlap with the approved
+# answer, length). Generated code is never run. Slow on a CPU; works best after a supervised (SFT)
+# run: set init_from_run to that run's ID. Transformers + PEFT only (MLX has no GRPO).
+kind: train
+name: grpo
+model:
+  catalog_id: tiny-qwen2
+backend: hf_peft
+method: grpo
+# init_from_run: <run ID of a finished SFT run of this model>
+training:
+  learning_rate: 1.0e-5
+grpo:
+  max_steps: 50
+  num_generations: 4
+  max_completion_length: 256

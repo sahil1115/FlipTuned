@@ -1112,6 +1112,14 @@ def chat(
             show_default=False,
         ),
     ] = None,
+    task: Annotated[
+        str | None,
+        typer.Option(
+            "--task",
+            help="Task (category) whose instruction goes before each message, as in training.",
+            show_default=False,
+        ),
+    ] = None,
     home: HomeOption = None,
     verbose: VerboseOption = False,
 ) -> None:
@@ -1124,6 +1132,7 @@ def chat(
         temperature=temperature,
         top_p=top_p,
         seed=seed,
+        task=task,
     )
     session = _call(lambda: chat_service.start_chat(request, detach=False), verbose)
     info = session.info
@@ -1134,6 +1143,8 @@ def chat(
             err=True,
         )
         typer.echo("Model weights only: no document retrieval. Nothing is logged.", err=True)
+        if info.tasks:
+            typer.echo("Tasks: " + ", ".join(info.tasks) + " (choose one with --task)", err=True)
         if sampling:
             typer.echo(
                 f"Replies are sampled (temperature {temperature:g}, top-p {top_p:g}); they differ "

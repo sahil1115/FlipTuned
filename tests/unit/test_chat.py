@@ -161,6 +161,24 @@ def test_finish_reason_reaches_the_client(
     session.close()
 
 
+def test_task_instruction_goes_before_each_user_turn(home: Path, fake: FakeBackend) -> None:
+    run_id = make_run(home)
+    plan_path = AppPaths(home).runs / run_id / "run_plan.json"
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan["task_instructions"] = {"sql": "Answer with SQL."}
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    session = _start(home, run_id)
+    assert session.info.tasks == ["sql"]
+    turns = [{"role": "user", "content": "Count the rows?"}]
+    list(session.reply(turns, chat.ReplyOptions(task="sql")))
+    assert fake.seen[-1][1]["content"] == "Answer with SQL.\n\nCount the rows?"
+    list(session.reply(turns))
+    assert fake.seen[-1][1]["content"] == "Count the rows?"
+    with pytest.raises(chat.ChatSessionError, match="Unknown task"):
+        list(session.reply(turns, chat.ReplyOptions(task="nope")))
+    session.close()
+
+
 def test_reply_decoding_is_chosen_per_message(
     home: Path, fake: FakeBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -9,6 +9,10 @@ and unit-tested with fakes, but have **never been run** on real hardware. Comman
 
 ## Backend selection
 
+Which training options each backend supports (DoRA, rsLoRA, KTO, GRPO, start from a run, task
+balancing) is in the table in `docs/training-methods.md`. Briefly: rsLoRA, KTO, GRPO and starting
+from a run need Transformers + PEFT.
+
 `fliptuned doctor` shows what was detected, which backend will be used and why, and
 `fliptuned doctor --suggest-install` prints the `uv sync` command for this machine:
 

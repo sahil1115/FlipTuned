@@ -1,0 +1,21 @@
+# Sample dataset build config with several tasks: each category gets an instruction that is put
+# before its questions (a blank line separates them). Chat and evaluation use the same text. The
+# category names must match the `category` column of your data.
+kind: dataset
+name: multitask
+model_catalog_id: tiny-qwen2
+split:
+  train: 0.8
+  valid: 0.1
+  test: 0.1
+seed: 42
+max_seq_length: 1024
+thresholds:
+  min_train_examples_warn: 200
+  min_test_examples_conclusive: 50
+multitask:
+  task_instructions:
+    coding: "Answer with working code first, then a short explanation."
+    conventions: "Answer with the team convention and one example."
+    operations: "Answer with the exact steps, numbered."
+    testing: "Answer with the test code and what it checks."

@@ -199,6 +199,7 @@ class TrainSpec:
     run_dir: Path
     system_prompt: str
     resume: bool = False
+    init_adapter: Path | None = None
 
 
 class TrainHooks:

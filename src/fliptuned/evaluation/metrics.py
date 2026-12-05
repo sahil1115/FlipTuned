@@ -127,6 +127,29 @@ def generation_stats(rows: list[dict[str, Any]], side: str) -> GenerationStats:
     )
 
 
+def per_category_checks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Automatic-check pass rates and word overlap per category (test rows only)."""
+    from fliptuned.evaluation.similarity import mean_overlap
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault(row.get("category") or UNCATEGORIZED, []).append(row)
+    out = []
+    for category in sorted(groups):
+        summary, overlap = check_summary(groups[category]), mean_overlap(groups[category])
+        out.append(
+            {
+                "category": category,
+                "items": summary.items,
+                "base_pass": summary.base.pass_rate,
+                "tuned_pass": summary.tuned.pass_rate,
+                "base_overlap": overlap["base"] if overlap else None,
+                "tuned_overlap": overlap["tuned"] if overlap else None,
+            }
+        )
+    return out
+
+
 def category_results(
     categories: dict[str, str | None], outcomes: dict[str, Outcome]
 ) -> list[CategoryResult]:

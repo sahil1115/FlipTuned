@@ -96,6 +96,7 @@ export function Runs() {
                     <th className="pr-3">Run</th>
                     <th className="pr-3">Status</th>
                     <th className="pr-3">Model</th>
+                    <th className="pr-3">Method</th>
                     <th className="pr-3">Config</th>
                     <th className="pr-3">Best validation loss</th>
                     <th className="pr-3">Verdict</th>
@@ -122,6 +123,7 @@ export function Runs() {
                         <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                       </td>
                       <td className="pr-3">{r.model_id}</td>
+                      <td className="pr-3">{(r.method ?? "sft").toUpperCase()}</td>
                       <td className="pr-3">{r.config_name ? `${r.config_name} v${r.config_version}` : "—"}</td>
                       <td className="pr-3">{r.best_eval_loss != null ? fmt(r.best_eval_loss) : "—"}</td>
                       <td className="pr-3">{verdictBadge(r)}</td>

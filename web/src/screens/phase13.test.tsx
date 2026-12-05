@@ -19,6 +19,7 @@ function wrap(node: ReactNode) {
 const RUN = {
   id: "run_1",
   status: "succeeded",
+  method: "sft",
   model_id: "tiny-qwen2",
   backend: "hf_peft",
   device: "cpu",
@@ -249,6 +250,42 @@ describe("Chat", () => {
     expect(screen.getByRole("note")).toBeInTheDocument(); // the banner stays
   });
 
+  it("sends the chosen task with each message", async () => {
+    window.location.hash = "#/chat?run=run_1";
+    let sent: unknown = null;
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/jobs": { jobs: [], model_lock_holder: null, reconciled: [] },
+      "POST /api/chat/sessions": {
+        run_id: "run_1",
+        model: "tiny-qwen2",
+        base: false,
+        backend: "hf_peft",
+        device: "cpu",
+        precision: "fp32",
+        idle_timeout_s: 600,
+        job: { id: "job_c" },
+        tasks: ["sql"],
+      },
+      "GET /api/jobs/job_c/events": () => ({
+        sse: 'event: chat\ndata: {"seq": 3, "type": "chat", "state": "ready"}\n\n',
+      }),
+      "GET /api/jobs/job_c": { id: "job_c", status: "running" },
+      "POST /api/chat/sessions/job_c/messages": (_u: URL, body: string) => {
+        sent = JSON.parse(body);
+        return { sse: 'event: delta\ndata: {"text": "Hi"}\n\nevent: done\ndata: {}\n\n' };
+      },
+    });
+    wrap(<Chat />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load the model and chat" }));
+    const input = await screen.findByLabelText("Message");
+    await waitFor(() => expect(input).toBeEnabled());
+    await userEvent.selectOptions(screen.getByLabelText("Task"), "sql");
+    await userEvent.type(input, "Hi?{Enter}");
+    expect(await screen.findByText("Hi")).toBeInTheDocument();
+    expect(sent).toMatchObject({ generation: { decoding: "greedy", task: "sql" } });
+  });
+
   it("sends varied (sampling) replies when chosen", async () => {
     window.location.hash = "#/chat?run=run_1";
     let sent: { generation?: Record<string, unknown> } | null = null;
@@ -416,7 +453,7 @@ describe("Chat", () => {
 describe("Runs", () => {
   it("filters, compares two runs and deletes only after the run ID is typed", async () => {
     window.location.hash = "#/runs?run=run_1";
-    const second = { ...RUN, id: "run_2", best_eval_loss: 1.4, verdict: { evaluation_id: "e", verdict: "rejected" } };
+    const second = { ...RUN, id: "run_2", method: "kto", best_eval_loss: 1.4, verdict: { evaluation_id: "e", verdict: "rejected" } };
     const deleted: unknown[] = [];
     const calls = mockServer({
       "GET /api/history": (url: URL) => ({ body: url.searchParams.get("status") === "failed" ? [] : [RUN, second] }),
@@ -445,6 +482,7 @@ describe("Runs", () => {
     wrap(<Runs />);
     const table = await screen.findByRole("table", { name: "Runs" });
     expect(within(table).getByText("rejected")).toBeInTheDocument();
+    expect(within(table).getByText("KTO")).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("Status"), "failed");
     expect(await screen.findByText("No runs match.")).toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.url === "/api/history")).toBe(true));
