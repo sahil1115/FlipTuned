@@ -1,8 +1,9 @@
-// Dashboard: this machine and its backend, the active job, data sources, datasets, models, training
+// Dashboard: the path to a fine-tuned model (what to do next), then this machine and its backend, the active job, data sources, datasets, models, training
 // configs, runs, jobs, disk use.
 import { useQuery } from "@tanstack/react-query";
 
 import { api, unwrap } from "../api/client";
+import { Journey } from "../components/Journey";
 import { Badge, Card, CountList, ErrorPanel, Spinner, Stat, statusTone } from "../components/ui";
 import { monitorHref, useDatasets, useHistory, useJobs, useSources } from "../lib/queries";
 import { fmt } from "../lib/monitor";
@@ -29,6 +30,9 @@ export function Dashboard() {
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      <div className="md:col-span-2">
+        <Journey />
+      </div>
       <Card title="This machine">
         {doctor.isPending ? (
           <Spinner label="Checking this machine…" />

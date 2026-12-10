@@ -13,6 +13,12 @@ step of the workflow can be done here without the CLI:
 
 ## Dashboard
 
+- **Your path to a fine-tuned model** (at the top): the seven steps from your Q&A to a model you
+  can chat with: add your Q&A, approve answers, build a dataset, choose how to train, fine-tune,
+  measure it, chat and export. Each step shows whether it's done, worked out from what FlipTuned
+  already holds, with a short count such as "120 approved answers · 4 waiting". One button takes you
+  to the next step, for example **Review 4 answers** or **Check and start training** (which opens
+  Preflight for your latest config). When every step is done, the button opens Chat.
 - **This machine:** system, memory, accelerator, and which backend Auto picks, with the reason and
   any install suggestion.
 - **Active job:** the job running now, its progress and whether it holds the model. A training job

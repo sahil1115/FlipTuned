@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.4.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -376,7 +376,7 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.4.0 (2026-12-05):
+Results for v0.5.0 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
@@ -385,7 +385,7 @@ Results for v0.4.0 (2026-12-05):
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 81 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 89 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -395,7 +395,7 @@ was installed) trained 28 updates in 82 s, peak GPU memory 0.95 GB; `qwen2.5-cod
 check) passed. Evaluation was still running when the check's 6-minute step limit stopped it: 27 of
 50 answers, about 13 s per answer of up to 512 tokens with the 4-bit model.
 
-New in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed; training with these options
+Added in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed; training with these options
 has not been run with a real model yet. The `tiny`, `e2e`, `cuda` and Kaggle rows above are from v0.3.0; the Kaggle offline-suite figure too.
 
 No browser request in the E2E runs left `127.0.0.1`.
@@ -408,6 +408,13 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.0** (2026-12-11): a guided path on the dashboard.
+  - **Your path to a fine-tuned model**, at the top of the dashboard: the seven steps from your
+    Q&A to a model you can chat with (add your Q&A, approve answers, build a dataset, choose how
+    to train, fine-tune, measure it, chat and export). Each step's state comes from what
+    FlipTuned already holds, with live counts, and one button opens the next step, for example
+    **Review 4 answers** or **Check and start training**.
+  - Works in light and dark themes and at phone width; checked in Google Chrome.
 - **v0.4.0** (2026-12-05): training options for the community, chosen on screen.
   - A **Fine-tuning technique** section on the training-config screen: method (Supervised, KTO,
     GRPO), adapter (LoRA, DoRA), rsLoRA, start from a finished run, and task balancing. Options a
