@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.0** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.1** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -376,12 +376,12 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.0 (2026-12-11):
+Results for v0.5.1 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 496 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest` (offline suite) | 497 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
@@ -408,6 +408,8 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.1** (2026-12-11): a favicon for the web app (a blue "F" with a green tick), so
+  browser tabs show FlipTuned and the browser no longer logs a 404 for `/favicon.ico`.
 - **v0.5.0** (2026-12-11): a guided path on the dashboard.
   - **Your path to a fine-tuned model**, at the top of the dashboard: the seven steps from your
     Q&A to a model you can chat with (add your Q&A, approve answers, build a dataset, choose how
