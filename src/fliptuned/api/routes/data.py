@@ -66,6 +66,15 @@ def decide(payload: DecideBody, request: Request):  # type: ignore[valid-type]
     return review.decide(with_home(review.DecideRequest, payload, request))
 
 
+MatchingBody = body(review.DecideMatchingRequest)
+
+
+@router.post("/records/decisions/matching", response_model=review.DecideResult)
+def decide_matching(payload: MatchingBody, request: Request):  # type: ignore[valid-type]
+    """Decide every record matching a filter, across all pages."""
+    return review.decide_matching(with_home(review.DecideMatchingRequest, payload, request))
+
+
 CsvBody = body(review.CsvDownloadRequest)
 
 

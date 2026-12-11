@@ -41,7 +41,7 @@ uv run fliptuned serve --home ./.dev-home --no-browser --port 8765
 | System | `GET /api/doctor`, `GET /api/status`, `GET/PUT /api/settings` |
 | Files | `GET /api/fs/browse?path=`, `GET /api/sources`, `POST /api/sources/{source}/uploads?filename=` |
 | Data | `POST /api/scan`, `POST /api/ingest` (job), `GET /api/audit`, `GET /api/datasets/{id}/audit` |
-| Review | `POST /api/records/search`, `POST /api/records/decisions`, `POST /api/review/export` (CSV), `POST /api/review/import` (CSV body) |
+| Review | `POST /api/records/search`, `POST /api/records/decisions`, `POST /api/records/decisions/matching` (every record matching a filter; refused if the count isn't `expected`), `POST /api/review/export` (CSV), `POST /api/review/import` (CSV body). Decisions return `changed`, each record's earlier status, so the UI can undo them |
 | Datasets | `POST /api/datasets` (job), `GET /api/datasets`, `POST /api/datasets/{id}/validate` |
 | Models | `GET /api/models`, `POST /api/models/{id}/download` (job) |
 | Configs | `GET/POST /api/configs`, `GET /api/configs/{name}`, `POST /api/configs/{name}/duplicate`, `GET /api/configs/schema/{kind}`, `GET /api/presets` |

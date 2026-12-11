@@ -13,6 +13,7 @@ from fliptuned.config.models import RecordStatus
 from fliptuned.errors import ConfigError, FlipTunedError
 from fliptuned.services.ingest import IngestRequest, run_ingest
 from fliptuned.services.review import (
+    DecideMatchingRequest,
     DecideRequest,
     ExportRequest,
     ImportRequest,
@@ -20,6 +21,7 @@ from fliptuned.services.review import (
     RecordRef,
     ReviewFilter,
     decide,
+    decide_matching,
     export_csv,
     import_csv,
     list_records,
@@ -101,6 +103,82 @@ def test_decide_bulk_and_skips(home: Path) -> None:
     reject = decide(DecideRequest(home=str(home), records=[_ref(pending[0])], status="rejected"))
     assert reject.applied == 1
     assert {i.record_id: i for i in _list(home).items}[pending[0].record_id].status == "rejected"
+
+
+def test_decide_reports_what_changed_so_it_can_be_undone(home: Path) -> None:
+    pending, approved = _list(home, statuses=["pending_review"]).items[0], None
+    approved = _list(home, statuses=["approved"]).items[0]
+    result = decide(
+        DecideRequest(home=str(home), records=[_ref(pending), _ref(approved)], status="rejected")
+    )
+    assert result.applied == 2
+    assert {(c.record_id, c.previous) for c in result.changed} == {
+        (pending.record_id, "pending_review"),
+        (approved.record_id, "approved"),
+    }
+    # undo: put each record back to its previous status
+    for previous in {c.previous for c in result.changed}:
+        refs = [_ref(c) for c in result.changed if c.previous == previous]
+        decide(DecideRequest(home=str(home), records=refs, status=previous))
+    after = {i.record_id: i.status for i in _list(home).items}
+    assert after[pending.record_id] == "pending_review"
+    assert after[approved.record_id] == "approved"
+    unchanged = decide(DecideRequest(home=str(home), records=[_ref(approved)], status="approved"))
+    assert unchanged.changed == [] and unchanged.unchanged == 1
+
+
+def test_decide_matching_covers_every_page_and_skips_what_cant_change(home: Path) -> None:
+    every = ReviewFilter(statuses=["pending_review", "quarantined"])
+    before = _list(home, statuses=["pending_review", "quarantined"])
+    assert before.total == 34 > 0
+    result = decide_matching(
+        DecideMatchingRequest(home=str(home), filter=every, status="approved", expected=34)
+    )
+    assert result.applied == 26 and result.skipped == {"quarantined": 8}
+    assert {c.previous for c in result.changed} == {"pending_review"}
+    assert _list(home, statuses=["pending_review"]).total == 0
+    assert _list(home).by_status["approved"] == 166
+    item = {i.record_id: i for i in _list(home).items}[result.changed[0].record_id]
+    assert item.decision_origin == "bulk"
+
+    # more than one page (limit 50 in the UI): every synthetic record, then back
+    synthetic = ReviewFilter(sources=["synthetic"])
+    many = decide_matching(
+        DecideMatchingRequest(home=str(home), filter=synthetic, status="rejected", expected=147)
+    )
+    assert many.applied + many.unchanged + sum(many.skipped.values()) == 147
+    assert _list(home, sources=["synthetic"], statuses=["rejected"]).total == many.applied + (
+        many.unchanged
+    )
+
+
+def test_decide_matching_refuses_when_the_count_changed(home: Path) -> None:
+    pending = ReviewFilter(statuses=["pending_review"])
+    with pytest.raises(ConfigError, match="26 records match these filters now, not 25"):
+        decide_matching(
+            DecideMatchingRequest(home=str(home), filter=pending, status="approved", expected=25)
+        )
+    assert _list(home, statuses=["pending_review"]).total == 26  # nothing changed
+    empty = decide_matching(
+        DecideMatchingRequest(
+            home=str(home), filter=ReviewFilter(category="nope"), status="approved", expected=0
+        )
+    )
+    assert empty.applied == 0 and empty.changed == []
+
+
+def test_cli_review_decide_counts_first_then_applies(home: Path) -> None:
+    args = ["review", "decide", "--set", "approved", "--status", "pending_review"]
+    preview = runner.invoke(app, [*args, "--home", str(home)])
+    assert preview.exit_code == 0, preview.output
+    assert "Matching       26 record(s)" in preview.output and "Nothing changed" in preview.output
+    assert _list(home, statuses=["pending_review"]).total == 26
+    applied = runner.invoke(app, [*args, "--yes", "--home", str(home)])
+    assert applied.exit_code == 0, applied.output
+    assert "Set to approved: 26 record(s)" in applied.output
+    assert _list(home, statuses=["pending_review"]).total == 0
+    bad = runner.invoke(app, ["review", "decide", "--set", "quarantined", "--home", str(home)])
+    assert bad.exit_code == 2
 
 
 def test_decision_goes_stale_when_content_changes(tmp_path: Path) -> None:

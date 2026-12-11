@@ -303,6 +303,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/records/decisions/matching": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Matching
+         * @description Decide every record matching a filter, across all pages.
+         */
+        post: operations["decide_matching_api_records_decisions_matching_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/review/export": {
         parameters: {
             query?: never;
@@ -1192,6 +1212,19 @@ export interface components {
             /** Ties */
             ties: number;
         };
+        /** ChangedRecord */
+        ChangedRecord: {
+            /** Source Id */
+            source_id: string;
+            /** Record Id */
+            record_id: string;
+            /**
+             * Previous
+             * @description The status before this decision, to undo it.
+             * @enum {string}
+             */
+            previous: "approved" | "rejected" | "pending_review";
+        };
         /** ChatBody */
         ChatBody: {
             /** Run Id */
@@ -1383,6 +1416,32 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** DecideMatchingRequestBody */
+        DecideMatchingRequestBody: {
+            /** @description Every record matching this filter is decided. */
+            filter: components["schemas"]["ReviewFilter"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "approved" | "rejected" | "pending_review";
+            /**
+             * Expected
+             * @description How many records the user saw matching. If the count differs (records changed meanwhile), nothing is decided.
+             */
+            expected?: number | null;
+            /**
+             * Reason
+             * @description Optional note.
+             */
+            reason?: string | null;
+            /**
+             * Origin
+             * @default bulk
+             * @enum {string}
+             */
+            origin: "ui" | "cli" | "bulk";
+        };
         /** DecideRequestBody */
         DecideRequestBody: {
             /** Records */
@@ -1416,6 +1475,11 @@ export interface components {
             };
             /** Skipped Records */
             skipped_records: components["schemas"]["SkippedRecord"][];
+            /**
+             * Changed
+             * @description Records whose status changed, with their status before.
+             */
+            changed?: components["schemas"]["ChangedRecord"][];
         };
         /** DeleteBody */
         DeleteBody: {
@@ -3615,6 +3679,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DecideRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecideResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_matching_api_records_decisions_matching_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideMatchingRequestBody"];
             };
         };
         responses: {

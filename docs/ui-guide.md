@@ -67,9 +67,18 @@ sidebar folds into **Menu** at the top.
 - **Read a record:** select it to see its question and answer. Code blocks are shown exactly as
   stored, with their language.
 - **Privacy findings** show only the type and length of what was found, never the value.
-- **Single decisions:** Approve, Reject or Back to pending.
+- **Single decisions:** Approve, Reject or Back to pending. The next record then opens by itself,
+  so you can read and decide one after another.
+- **Keyboard:** `J` / `K` open the next / previous record, `A` approves, `R` rejects, `P` moves it
+  back to pending, `X` ticks it, and `U` undoes the last decision. Keys typed into a filter field
+  stay text.
+- **Undo:** every decision, single or bulk, can be undone with **Undo** (or `U`): each record goes
+  back to the status it had. The last 20 decisions can be undone, newest first.
 - **Bulk decisions:** tick records, or "Select all on this page", then Approve or Reject.
-- Quarantined records and text blocks can't be approved.
+- **Every matching record:** **Approve all matching…** or **Reject all matching…** decides every
+  record that matches the filters, on every page, after you confirm the count. If the records
+  changed in the meantime, nothing is changed and you're asked to check again.
+- Quarantined records and text blocks can't be approved; bulk decisions skip them.
 
 ## Dataset
 

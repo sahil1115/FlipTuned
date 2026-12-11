@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.4** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.5** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -150,6 +150,7 @@ failure, and accepts `--home` (default `~/.fliptuned`, or `FLIPTUNED_HOME`).
 | `ingest --config <file>` | CSV / XLSX / Markdown / TXT → normalized records, with quality and privacy flags |
 | `data-audit [--processed <dataset>]` | Statistics about the records or a built dataset |
 | `review export --out <file>` / `review import <file>` | Approve or reject records in a spreadsheet |
+| `review decide --set <decision> [--source …] [--status …] [--flag …] [--category …] --yes` | Approve, reject or reset every matching record at once (without `--yes`, only counts) |
 | `build-dataset --config <file>` / `validate-dataset <dataset>` | Grouped train/valid/test splits |
 | `models list` | The model catalog and what fits on this machine (estimates) |
 | `train --config <file> [--dry-run]` | Preflight checks, then LoRA training as a job |
@@ -171,6 +172,8 @@ uv run fliptuned ingest --config configs/ingest-synthetic.sample.yaml --home ./.
 uv run fliptuned review export --out ./.dev-home/review.csv --status pending_review --home ./.dev-home
 #   fill in the 'decision' column (approved / rejected / pending_review), then:
 uv run fliptuned review import ./.dev-home/review.csv --home ./.dev-home
+#   or decide every matching record at once (shows the count first; add --yes to apply):
+uv run fliptuned review decide --set approved --source synthetic --status pending_review --home ./.dev-home
 uv run fliptuned build-dataset --config configs/dataset.sample.yaml --allow-download --home ./.dev-home
 uv run fliptuned validate-dataset fixtures --home ./.dev-home
 uv run fliptuned train --config configs/train.sample.yaml --allow-download --home ./.dev-home
@@ -376,17 +379,17 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.4 (2026-12-11):
+Results for v0.5.5 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 497 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest` (offline suite) | 501 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 97 passed / passed | not run | not run |
-| `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon). In the first full v0.5.4 run one test timed out waiting for the Preflight screen (the intermittent issue above); rerun, the Preflight tests passed | not run | not run |
+| Web lint / Vitest / build | passed / 101 passed / passed | not run | not run |
+| `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
 `docs/kaggle.md`): `qwen2.5-coder-0.5b` with `precision: auto` (QLoRA 4-bit, because bitsandbytes
@@ -421,6 +424,17 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.5** (2026-12-11): fast review.
+  - **Keyboard triage** on the Review screen: `J` / `K` next and previous record, `A` approve,
+    `R` reject, `P` back to pending, `X` tick, `U` undo. After every decision the next record opens
+    by itself, with the keys or the buttons, so you can read and decide one after another.
+  - **Undo** for every decision, single or bulk: each record goes back to the status it had (the
+    last 20 decisions).
+  - **Approve or reject every matching record**, on all pages, after confirming the count:
+    **Approve all matching…** / **Reject all matching…** in the UI, `fliptuned review decide --set
+    approved --source … --yes` on the command line (without `--yes` it only shows the counts), and
+    `POST /api/records/decisions/matching`. If the records changed in the meantime, nothing is
+    changed.
 - **v0.5.4** (2026-12-11): a workflow sidebar replaces the row of twelve tabs.
   - The screens are grouped into the three stages of the path: **Prepare your data**, **Train**
     and **Use your model**. Each stage shows how many of its steps are done, and each step shows

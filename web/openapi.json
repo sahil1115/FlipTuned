@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.5.4"
+    "version": "0.5.5"
   },
   "paths": {
     "/api/doctor": {
@@ -638,6 +638,45 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/DecideRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecideResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/records/decisions/matching": {
+      "post": {
+        "summary": "Decide Matching",
+        "description": "Decide every record matching a filter, across all pages.",
+        "operationId": "decide_matching_api_records_decisions_matching_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideMatchingRequestBody"
               }
             }
           },
@@ -2971,6 +3010,35 @@
         ],
         "title": "CategoryResult"
       },
+      "ChangedRecord": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "previous": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected",
+              "pending_review"
+            ],
+            "title": "Previous",
+            "description": "The status before this decision, to undo it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "record_id",
+          "previous"
+        ],
+        "title": "ChangedRecord"
+      },
       "ChatBody": {
         "properties": {
           "run_id": {
@@ -3438,6 +3506,65 @@
         ],
         "title": "DatasetInfo"
       },
+      "DecideMatchingRequestBody": {
+        "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/ReviewFilter",
+            "description": "Every record matching this filter is decided."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected",
+              "pending_review"
+            ],
+            "title": "Status"
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected",
+            "description": "How many records the user saw matching. If the count differs (records changed meanwhile), nothing is decided."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Optional note."
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "cli",
+              "bulk"
+            ],
+            "title": "Origin",
+            "default": "bulk"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filter",
+          "status"
+        ],
+        "title": "DecideMatchingRequestBody"
+      },
       "DecideRequestBody": {
         "properties": {
           "records": {
@@ -3511,6 +3638,14 @@
             },
             "type": "array",
             "title": "Skipped Records"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedRecord"
+            },
+            "type": "array",
+            "title": "Changed",
+            "description": "Records whose status changed, with their status before."
           }
         },
         "type": "object",

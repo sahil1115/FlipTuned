@@ -1,7 +1,9 @@
-// Review: filter records, read one with its code rendered, approve or reject singly or in bulk.
-// Privacy findings come from the server already redacted (type and length only).
+// Review: filter records, read one with its code rendered, approve or reject singly, a page at a
+// time or every matching record. Keyboard triage (J/K, A/R/P) moves to the next record after each
+// decision, and every decision can be undone. Privacy findings come from the server already
+// redacted (type and length only).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api, type Schemas, unwrap } from "../api/client";
 import { useReportError } from "../App";
@@ -12,6 +14,28 @@ import { useSources } from "../lib/queries";
 const STATUSES = ["pending_review", "approved", "rejected", "quarantined"] as const;
 const PAGE = 50;
 type Decision = "approved" | "rejected" | "pending_review";
+type Changed = Schemas["ChangedRecord"];
+
+interface Done {
+  label: string; // "Approved 3 records"
+  changed: Changed[];
+}
+
+const VERB: Record<Decision, string> = { approved: "Approved", rejected: "Rejected", pending_review: "Moved back to pending" };
+const plural = (n: number) => `${n} record${n === 1 ? "" : "s"}`;
+const UNDO_DEPTH = 20;
+
+/** Keys typed into a form field are text, not shortcuts. */
+function typing(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el instanceof HTMLInputElement) return !["checkbox", "radio", "button", "submit"].includes(el.type);
+  return ["TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable;
+}
+
+async function postDecision(records: { source_id: string; record_id: string }[], status: Decision, origin: "ui" | "bulk") {
+  return unwrap(api.POST("/api/records/decisions", { body: { records, status, origin } }));
+}
 
 function key(item: Schemas["ReviewItem"]): string {
   return `${item.source_id}/${item.record_id}`;
@@ -31,6 +55,10 @@ export function Review() {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
+  const [history, setHistory] = useState<Done[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState<Decision | null>(null);
+  const lastIndex = useRef(0); // where the open record was, to move on when it leaves the list
   const sources = useSources();
   const client = useQueryClient();
   const report = useReportError();
@@ -47,32 +75,128 @@ export function Review() {
     queryKey: ["records", filter, offset],
     queryFn: () => unwrap(api.POST("/api/records/search", { body: { filter, limit: PAGE, offset } })),
   });
+  const finished = (status: Decision, result: Schemas["DecideResult"]) => {
+    const changed = result.changed ?? [];
+    const skipped = Object.values(result.skipped).reduce((a, b) => a + b, 0);
+    const label = `${VERB[status]} ${plural(changed.length)}`;
+    setMessage(
+      `${label}.${result.unchanged ? ` ${plural(result.unchanged)} already had that status.` : ""}${
+        skipped ? ` ${plural(skipped)} skipped (text blocks or quarantined).` : ""
+      }`,
+    );
+    if (changed.length) setHistory((list) => [{ label, changed }, ...list].slice(0, UNDO_DEPTH));
+    setSelected(new Set());
+    void client.invalidateQueries({ queryKey: ["records"] });
+    void client.invalidateQueries({ queryKey: ["record-counts"] });
+  };
   const decide = useMutation({
     mutationFn: (args: { items: Schemas["ReviewItem"][]; status: Decision }) =>
-      unwrap(
-        api.POST("/api/records/decisions", {
-          body: {
-            records: args.items.map((i) => ({ source_id: i.source_id, record_id: i.record_id })),
-            status: args.status,
-            origin: args.items.length > 1 ? "bulk" : "ui",
-          },
-        }),
+      postDecision(
+        args.items.map((i) => ({ source_id: i.source_id, record_id: i.record_id })),
+        args.status,
+        args.items.length > 1 ? "bulk" : "ui",
       ),
-    onSuccess: () => {
-      setSelected(new Set());
-      client.invalidateQueries({ queryKey: ["records"] });
+    onSuccess: (result, args) => finished(args.status, result),
+    onError: report,
+  });
+  const decideAll = useMutation({
+    mutationFn: (args: { status: Decision; expected: number }) =>
+      unwrap(api.POST("/api/records/decisions/matching", { body: { filter, status: args.status, expected: args.expected, origin: "bulk" } })),
+    onSuccess: (result, args) => {
+      setConfirmAll(null);
+      finished(args.status, result);
+    },
+    onError: (error) => {
+      setConfirmAll(null);
+      report(error);
+      void client.invalidateQueries({ queryKey: ["records"] });
+    },
+  });
+  const undo = useMutation({
+    mutationFn: async (done: Done) => {
+      // Put each record back to the status it had, one request per earlier status.
+      for (const previous of [...new Set(done.changed.map((c) => c.previous))]) {
+        const refs = done.changed.filter((c) => c.previous === previous).map(({ source_id, record_id }) => ({ source_id, record_id }));
+        await postDecision(refs, previous, refs.length > 1 ? "bulk" : "ui");
+      }
+      return done;
+    },
+    onSuccess: (done) => {
+      setHistory((list) => list.slice(1));
+      setMessage(`Undone: ${done.label.charAt(0).toLowerCase()}${done.label.slice(1)}.`);
+      const first = done.changed[0];
+      if (first) setOpen(`${first.source_id}/${first.record_id}`);
+      void client.invalidateQueries({ queryKey: ["records"] });
+      void client.invalidateQueries({ queryKey: ["record-counts"] });
     },
     onError: report,
   });
+  const busy = decide.isPending || decideAll.isPending || undo.isPending;
 
-  const items = records.data?.items ?? [];
+  const items = useMemo(() => records.data?.items ?? [], [records.data]);
   const chosen = items.filter((i) => selected.has(key(i)));
   const detail = items.find((i) => key(i) === open) ?? null;
+  const openIndex = detail ? items.indexOf(detail) : -1;
   const changeFilter = (fn: () => void) => {
     fn();
     setOffset(0);
     setSelected(new Set());
+    setConfirmAll(null);
   };
+
+  useEffect(() => {
+    if (openIndex >= 0) lastIndex.current = openIndex;
+  }, [openIndex]);
+  // The open record left the list (decided, or filtered out): open the one now in its place.
+  useEffect(() => {
+    if (!records.data || open === null || items.some((i) => key(i) === open)) return;
+    const next = items[Math.min(lastIndex.current, items.length - 1)];
+    setOpen(next ? key(next) : null);
+  }, [records.data, items, open]);
+
+  /** Decide the open record and move on to the next one. */
+  const decideOpen = (status: Decision) => {
+    if (!detail || busy || detail.record_type !== "qa_pair" || detail.status === "quarantined") return;
+    const after = items[openIndex + 1];
+    decide.mutate({ items: [detail], status });
+    if (after) setOpen(key(after));
+  };
+  const move = (step: number) => {
+    if (!items.length) return;
+    const index = openIndex < 0 ? (step > 0 ? 0 : items.length - 1) : Math.min(items.length - 1, Math.max(0, openIndex + step));
+    const item = items[index];
+    if (item) setOpen(key(item));
+  };
+  const toggle = (item: Schemas["ReviewItem"]) =>
+    setSelected((set) => {
+      const next = new Set(set);
+      if (next.has(key(item))) next.delete(key(item));
+      else next.add(key(item));
+      return next;
+    });
+
+  // Re-registered on every render, so the keys always act on the current list and record.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      const actions: Record<string, () => void> = {
+        j: () => move(1),
+        k: () => move(-1),
+        a: () => decideOpen("approved"),
+        r: () => decideOpen("rejected"),
+        p: () => decideOpen("pending_review"),
+        x: () => detail && toggle(detail),
+        u: () => history[0] && !busy && undo.mutate(history[0]),
+      };
+      const action = actions[e.key.toLowerCase()];
+      if (action) {
+        e.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <div className="space-y-4">
@@ -139,17 +263,32 @@ export function Review() {
         </div>
       </Card>
 
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <p role="status" className="min-h-[1.5rem]">
+          {message}
+        </p>
+        {history[0] && (
+          <Button variant="secondary" disabled={busy} onClick={() => undo.mutate(history[0] as Done)}>
+            {undo.isPending ? "Undoing…" : `Undo: ${history[0].label.charAt(0).toLowerCase()}${history[0].label.slice(1)}`}
+          </Button>
+        )}
+        <p className="ml-auto text-xs text-slate-600 dark:text-slate-400" aria-label="Keyboard shortcuts">
+          Keys: <kbd>J</kbd>/<kbd>K</kbd> next/previous · <kbd>A</kbd> approve · <kbd>R</kbd> reject · <kbd>P</kbd> back to
+          pending · <kbd>X</kbd> select · <kbd>U</kbd> undo
+        </p>
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card
           title={records.data ? `Records (${records.data.total})` : "Records"}
           actions={
             <div className="flex gap-1">
-              <Button disabled={!chosen.length || decide.isPending} onClick={() => decide.mutate({ items: chosen, status: "approved" })}>
+              <Button disabled={!chosen.length || busy} onClick={() => decide.mutate({ items: chosen, status: "approved" })}>
                 Approve {chosen.length || ""}
               </Button>
               <Button
                 variant="danger"
-                disabled={!chosen.length || decide.isPending}
+                disabled={!chosen.length || busy}
                 onClick={() => decide.mutate({ items: chosen, status: "rejected" })}
               >
                 Reject {chosen.length || ""}
@@ -164,6 +303,44 @@ export function Review() {
           ) : (
             <div className="space-y-2 text-sm">
               <CountList counts={records.data.by_status} />
+              {records.data.total > 0 &&
+                (confirmAll ? (
+                  <div
+                    role="alertdialog"
+                    aria-label="Confirm deciding every matching record"
+                    className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+                  >
+                    <p>
+                      {confirmAll === "approved" ? "Approve" : confirmAll === "rejected" ? "Reject" : "Move back to pending"} all{" "}
+                      <strong>{records.data.total}</strong> records matching these filters, on every page? Text blocks and
+                      quarantined records are skipped. You can undo it.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        variant={confirmAll === "rejected" ? "danger" : "primary"}
+                        disabled={busy}
+                        onClick={() => decideAll.mutate({ status: confirmAll, expected: records.data.total })}
+                      >
+                        {decideAll.isPending
+                          ? "Working…"
+                          : `Yes, ${confirmAll === "approved" ? "approve" : confirmAll === "rejected" ? "reject" : "reset"} all ${records.data.total}`}
+                      </Button>
+                      <Button variant="secondary" disabled={decideAll.isPending} onClick={() => setConfirmAll(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-slate-600 dark:text-slate-400">All {records.data.total} matching:</span>
+                    <Button variant="secondary" disabled={busy} onClick={() => setConfirmAll("approved")}>
+                      Approve all matching…
+                    </Button>
+                    <Button variant="secondary" disabled={busy} onClick={() => setConfirmAll("rejected")}>
+                      Reject all matching…
+                    </Button>
+                  </div>
+                ))}
               {items.length === 0 ? (
                 <p>No records match these filters.</p>
               ) : (
@@ -183,18 +360,12 @@ export function Review() {
                           type="checkbox"
                           aria-label={`Select ${item.record_id}`}
                           checked={selected.has(key(item))}
-                          onChange={(e) =>
-                            setSelected((set) => {
-                              const next = new Set(set);
-                              if (e.target.checked) next.add(key(item));
-                              else next.delete(key(item));
-                              return next;
-                            })
-                          }
+                          onChange={() => toggle(item)}
                         />
                         <button
                           type="button"
-                          className={`flex-1 text-left ${open === key(item) ? "font-semibold" : ""}`}
+                          aria-current={open === key(item) ? "true" : undefined}
+                          className={`flex-1 rounded px-1 text-left ${open === key(item) ? "bg-sky-50 font-semibold dark:bg-slate-800" : ""}`}
                           onClick={() => setOpen(key(item))}
                         >
                           <span className="mr-1">
@@ -234,7 +405,7 @@ export function Review() {
 
         <Card title="Record">
           {detail ? (
-            <RecordDetail item={detail} busy={decide.isPending} onDecide={(status) => decide.mutate({ items: [detail], status })} />
+            <RecordDetail item={detail} busy={busy} onDecide={decideOpen} />
           ) : (
             <p className="text-sm">Select a record to read it.</p>
           )}
@@ -303,7 +474,7 @@ function RecordDetail({
       )}
       {item.duplicate_cluster && <p>Duplicate cluster: {item.duplicate_cluster}</p>}
       {decidable ? (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button disabled={busy} onClick={() => onDecide("approved")}>
             Approve
           </Button>
@@ -313,6 +484,7 @@ function RecordDetail({
           <Button variant="secondary" disabled={busy} onClick={() => onDecide("pending_review")}>
             Back to pending
           </Button>
+          <span className="text-xs text-slate-600 dark:text-slate-400">Then the next record opens.</span>
         </div>
       ) : (
         <p className="text-slate-600 dark:text-slate-400">

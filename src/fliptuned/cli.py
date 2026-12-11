@@ -571,6 +571,75 @@ def review_import(
         out(f"  ... and {len(result.problems) - 20} more (use --json)")
 
 
+@review_app.command("decide")
+def review_decide(
+    decision: Annotated[
+        review_service.DecisionChoice,
+        typer.Option("--set", help="The decision to apply.", show_default=False),
+    ],
+    source: SourceFilterOption = None,
+    status: Annotated[
+        list[review_service.RecordStatus] | None,
+        typer.Option(
+            "--status", help="Only records with this status now; repeatable.", show_default=False
+        ),
+    ] = None,
+    flag: Annotated[
+        str | None,
+        typer.Option(
+            "--flag",
+            help="Only records with this quality flag ('privacy': any finding).",
+            show_default=False,
+        ),
+    ] = None,
+    category: Annotated[
+        str | None, typer.Option("--category", help="Only this category.", show_default=False)
+    ] = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Apply the decision. Without it, only counts are shown.")
+    ] = False,
+    home: HomeOption = None,
+    as_json: JsonOption = False,
+    verbose: VerboseOption = False,
+) -> None:
+    """Approve, reject or reset every record matching the filters at once.
+
+    Without --yes it only shows how many records match. Text blocks and quarantined records are never changed.
+    """
+    review_filter = review_service.ReviewFilter(
+        sources=source or [], statuses=status or [], flag=flag, category=category
+    )
+    matching = _call(
+        lambda: review_service.list_records(
+            review_service.ListRecordsRequest(home=home, filter=review_filter, limit=1)
+        ),
+        verbose,
+    )
+    if not yes:
+        typer.echo(f"Matching       {matching.total} record(s)")
+        _section("By current status", matching.by_status)
+        typer.echo(f"Nothing changed. Add --yes to set them to {decision.value}.")
+        return
+    result = _call(
+        lambda: review_service.decide_matching(
+            review_service.DecideMatchingRequest(
+                home=home,
+                filter=review_filter,
+                status=decision.value,
+                expected=matching.total,
+                origin="cli",
+            )
+        ),
+        verbose,
+    )
+    if as_json:
+        _print_json(result)
+        return
+    typer.echo(f"Set to {decision.value}: {result.applied} record(s)")
+    typer.echo(f"  {'unchanged':<28} {result.unchanged}")
+    _section("Skipped", result.skipped)
+
+
 # --------------------------------------------------------------------------- datasets
 
 

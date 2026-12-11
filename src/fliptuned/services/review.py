@@ -15,6 +15,7 @@ import csv
 import sqlite3
 from collections import Counter
 from collections.abc import Iterable
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
@@ -318,12 +319,27 @@ class SkippedRecord(RecordRef):
     reason: str
 
 
+Decision = Literal["approved", "rejected", "pending_review"]
+
+
+class DecisionChoice(StrEnum):
+    """The decisions a user can make (quarantine comes only from the privacy scan)."""
+
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    PENDING_REVIEW = "pending_review"
+
+
 class DecideRequest(BaseModel):
     home: str | None = None
     records: list[RecordRef] = Field(min_length=1)
-    status: Literal["approved", "rejected", "pending_review"]
+    status: Decision
     reason: str | None = Field(default=None, max_length=500, description="Optional note.")
     origin: Literal["ui", "cli", "bulk"] = "ui"
+
+
+class ChangedRecord(RecordRef):
+    previous: Decision = Field(description="The status before this decision, to undo it.")
 
 
 class DecideResult(BaseModel):
@@ -331,6 +347,9 @@ class DecideResult(BaseModel):
     unchanged: int
     skipped: dict[str, int]
     skipped_records: list[SkippedRecord]
+    changed: list[ChangedRecord] = Field(
+        default_factory=list, description="Records whose status changed, with their status before."
+    )
 
 
 def _check_decidable(r: ReviewedRecord | None) -> str | None:
@@ -351,7 +370,7 @@ def decide(request: DecideRequest) -> DecideResult:
         known = {r["id"] for r in repositories.list_data_sources(conn)}
         ids = [s for s in wanted if s in known and (source_dir(paths, s) / RECORDS_FILE).exists()]
         by_ref = {(r.source_id, r.record.id): r for r in load_reviewed(conn, paths, ids)}
-        rows, unchanged, skipped = [], 0, []
+        rows, unchanged, skipped, changed = [], 0, [], []
         for ref in dict.fromkeys((r.source_id, r.record_id) for r in request.records):
             reviewed = by_ref.get(ref)
             problem = _check_decidable(reviewed)
@@ -372,12 +391,56 @@ def decide(request: DecideRequest) -> DecideResult:
                     "origin": request.origin,
                 }
             )
+            changed.append(
+                ChangedRecord(
+                    source_id=ref[0], record_id=ref[1], previous=reviewed.record.status.value
+                )
+            )
         repositories.insert_review_decisions(conn, rows)
     return DecideResult(
         applied=len(rows),
         unchanged=unchanged,
         skipped=dict(sorted(Counter(s.reason for s in skipped).items())),
         skipped_records=skipped,
+        changed=changed,
+    )
+
+
+class DecideMatchingRequest(BaseModel):
+    home: str | None = None
+    filter: ReviewFilter = Field(description="Every record matching this filter is decided.")
+    status: Decision
+    expected: int | None = Field(
+        default=None,
+        ge=0,
+        description="How many records the user saw matching. If the count differs (records "
+        "changed meanwhile), nothing is decided.",
+    )
+    reason: str | None = Field(default=None, max_length=500, description="Optional note.")
+    origin: Literal["ui", "cli", "bulk"] = "bulk"
+
+
+def decide_matching(request: DecideMatchingRequest) -> DecideResult:
+    """Approve, reject or reset every record matching a filter, across all pages."""
+    paths = open_registry(request.home)
+    items = _filtered(paths, request.filter)
+    if request.expected is not None and len(items) != request.expected:
+        raise ConfigError(
+            f"{len(items)} records match these filters now, not {request.expected}; "
+            "nothing was changed.",
+            hint="The records changed meanwhile. Check the list, then try again.",
+        )
+    if not items:
+        return DecideResult(applied=0, unchanged=0, skipped={}, skipped_records=[])
+    refs = [RecordRef(source_id=i.source_id, record_id=i.record_id) for i in items]
+    return decide(
+        DecideRequest(
+            home=request.home,
+            records=refs,
+            status=request.status,
+            reason=request.reason,
+            origin=request.origin,
+        )
     )
 
 
