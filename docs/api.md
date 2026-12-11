@@ -45,7 +45,7 @@ uv run fliptuned serve --home ./.dev-home --no-browser --port 8765
 | Datasets | `POST /api/datasets` (job), `GET /api/datasets`, `POST /api/datasets/{id}/validate` |
 | Models | `GET /api/models`, `POST /api/models/{id}/download` (job) |
 | Configs | `GET/POST /api/configs`, `GET /api/configs/{name}`, `POST /api/configs/{name}/duplicate`, `GET /api/configs/schema/{kind}`, `GET /api/presets` |
-| Training | `POST /api/preflight`, `POST /api/runs` (job), `GET /api/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/monitor`, `POST /api/runs/{id}/resume` |
+| Training | `POST /api/preflight`, `POST /api/runs` (job), `GET /api/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/monitor`, `POST /api/runs/{id}/resume`, `GET /api/runs/{id}/data-changes` (whether the run's approved data changed since; `current` is the data's fingerprint), `POST /api/runs/{id}/retrain` (rebuild its dataset with the same settings, save its config as the next version, preflight, train; refused if `expected` no longer matches `current`) |
 | Jobs | `GET /api/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `POST /api/jobs/selftest`, `GET /api/jobs/{id}/events` (SSE) |
 | Evaluation | `POST/GET /api/runs/{id}/evaluations`, `GET /api/evaluations/{id}`, `GET /api/evaluations/{id}/pairs?position=`, `POST /api/evaluations/{id}/judgements`, `POST /api/evaluations/{id}/score`, `POST /api/evaluations/{id}/review-sheet` (CSV body) |
 | Chat | `POST /api/chat/sessions`, `POST /api/chat/sessions/{job_id}/messages` (SSE), `DELETE /api/chat/sessions/{job_id}` |

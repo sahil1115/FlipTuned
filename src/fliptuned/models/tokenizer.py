@@ -63,15 +63,20 @@ def _load_tokenizer(entry: CatalogEntry, allow_download: bool) -> Any:
     return tokenizer
 
 
-def load_token_counter(entry: CatalogEntry, *, allow_download: bool = False) -> HfTokenCounter:
+def tokenizer_identity(entry: CatalogEntry) -> dict:
+    """What identifies the tokenizer a dataset measured lengths with (part of its fingerprint)."""
     source = entry.tokenizer_source
+    return {
+        "catalog_id": entry.id,
+        "tokenizer_repo": source.repo,
+        "tokenizer_revision": source.revision,
+        "chat_template_kwargs": dict(entry.chat_template_kwargs),
+    }
+
+
+def load_token_counter(entry: CatalogEntry, *, allow_download: bool = False) -> HfTokenCounter:
     return HfTokenCounter(
         tokenizer=load_tokenizer(entry, allow_download=allow_download),
         template_kwargs=dict(entry.chat_template_kwargs),
-        identity={
-            "catalog_id": entry.id,
-            "tokenizer_repo": source.repo,
-            "tokenizer_revision": source.revision,
-            "chat_template_kwargs": dict(entry.chat_template_kwargs),
-        },
+        identity=tokenizer_identity(entry),
     )

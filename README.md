@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.5** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.6** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -154,6 +154,7 @@ failure, and accepts `--home` (default `~/.fliptuned`, or `FLIPTUNED_HOME`).
 | `build-dataset --config <file>` / `validate-dataset <dataset>` | Grouped train/valid/test splits |
 | `models list` | The model catalog and what fits on this machine (estimates) |
 | `train --config <file> [--dry-run]` | Preflight checks, then LoRA training as a job |
+| `retrain <run> [--yes]` | Train a run again on your latest approved data with exactly the same settings (without `--yes`, only what changed) |
 | `configs list \| show <name> \| duplicate <name> <new>` | Saved, versioned training configs |
 | `sources list` / `sources delete <name> --confirm <name>` | List data sources; permanently delete one with its ingested records, uploads and review decisions |
 | `jobs list \| follow <job> \| cancel <job> \| resume <run> \| selftest` | Background jobs |
@@ -314,13 +315,20 @@ The model only knows what it was trained on. When you have new or changed Q&A:
 uv run fliptuned ingest --config configs/ingest-synthetic.sample.yaml --overwrite --home ./.dev-home
 uv run fliptuned review export --out ./.dev-home/review-new.csv --status pending_review --home ./.dev-home
 uv run fliptuned review import ./.dev-home/review-new.csv --home ./.dev-home
-uv run fliptuned build-dataset --config configs/dataset.sample.yaml --home ./.dev-home
-uv run fliptuned train --config configs/train.sample.yaml --home ./.dev-home
+uv run fliptuned retrain <run_id> --home ./.dev-home        # what changed since that run
+uv run fliptuned retrain <run_id> --yes --home ./.dev-home  # rebuild its dataset and train again
 uv run fliptuned evaluate --run <new_run_id> --config configs/evaluate.sample.yaml --home ./.dev-home
 ```
 
 - `ingest --overwrite` replaces that source's records; earlier review decisions stay with records
   whose content didn't change, and changed records go back to review.
+- `retrain` rebuilds the run's dataset with exactly the settings it was built with (name, sources,
+  split, seed, length limit, task instructions, KTO option), saves the run's own training config,
+  pointing at the new dataset, as that config's next version, runs preflight and trains. The new run
+  differs from the old one only in its data, so the comparison is fair. It refuses when nothing
+  changed, and when another job holds the model it builds nothing. In the web app: **Runs → Retrain
+  on your latest data**, or the dashboard's **Your data changed since your latest model** notice.
+  To change settings as well, use `build-dataset` and `train` as before.
 - A dataset's ID comes from its inputs, so changed data gives a new dataset; the old one and the runs
   trained on it stay. If nothing changed, `build-dataset` says so.
 - A training config without `dataset_id` uses the most recent dataset. Every run records the exact
@@ -379,16 +387,16 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.5 (2026-12-11):
+Results for v0.5.6 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 501 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest` (offline suite) | 508 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 101 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 105 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -424,6 +432,20 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.6** (2026-12-11): retrain on your latest data.
+  - New or changed answers used to mean filling in the dataset form again, pointing the training
+    config at the new dataset, then preflight and start; any slip made the new run differ from the
+    old one in more than its data. Now one confirmed action rebuilds a run's dataset with exactly
+    the settings it was built with, saves the run's training config pointing at it as the next
+    version, runs preflight and starts training. The old run stays, so the two compare fairly.
+  - **Runs → Retrain on your latest data** shows what changed since the run was trained (approved
+    answers then and now, new or removed sources, answers still waiting for review). The dashboard
+    shows **Your data changed since your latest model** when it did, with the same action.
+  - CLI: `fliptuned retrain <run>` shows what changed; add `--yes` to retrain. API:
+    `GET /api/runs/{id}/data-changes`, `POST /api/runs/{id}/retrain`.
+  - Refused when nothing changed, or when the data changed again after you looked; when another job
+    holds the model, nothing is built. A dataset builder update alone isn't reported as a data
+    change.
 - **v0.5.5** (2026-12-11): fast review.
   - **Keyboard triage** on the Review screen: `J` / `K` next and previous record, `A` approve,
     `R` reject, `P` back to pending, `X` tick, `U` undo. After every decision the next record opens

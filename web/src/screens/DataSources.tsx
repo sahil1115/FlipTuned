@@ -383,6 +383,7 @@ function IngestResult({ counts }: { counts: IngestCounts }) {
   const client = useQueryClient();
   useEffect(() => {
     void client.invalidateQueries({ queryKey: ["sources"] });
+    void client.invalidateQueries({ queryKey: ["data-changes"] });
   }, [client]);
   return (
     <div className="space-y-2 text-sm">

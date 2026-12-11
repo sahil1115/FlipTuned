@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.5.5"
+    "version": "0.5.6"
   },
   "paths": {
     "/api/doctor": {
@@ -1248,6 +1248,96 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TrainStart"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/data-changes": {
+      "get": {
+        "summary": "Data Changes",
+        "description": "Whether the run's approved data changed since it was trained.",
+        "operationId": "data_changes_api_runs__run_id__data_changes_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataChanges"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/retrain": {
+      "post": {
+        "summary": "Retrain Run",
+        "description": "Rebuild the run's dataset from the latest approved data and train with the same settings.",
+        "operationId": "retrain_run_api_runs__run_id__retrain_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrainBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetrainStart"
                 }
               }
             }
@@ -3459,6 +3549,131 @@
         },
         "type": "object",
         "title": "CsvDownloadRequestBody"
+      },
+      "DataChanges": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "config_name": {
+            "type": "string",
+            "title": "Config Name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "description": "The dataset the run trained on."
+          },
+          "dataset_name": {
+            "type": "string",
+            "title": "Dataset Name"
+          },
+          "examples_then": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Examples Then",
+            "description": "Examples per split in that dataset."
+          },
+          "approved_then": {
+            "type": "integer",
+            "title": "Approved Then",
+            "description": "Approved answers that dataset was built from."
+          },
+          "approved_now": {
+            "type": "integer",
+            "title": "Approved Now",
+            "description": "Approved answers in the same sources now."
+          },
+          "pending_review": {
+            "type": "integer",
+            "title": "Pending Review",
+            "description": "Answers in those sources still waiting for review."
+          },
+          "sources_now": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources Now",
+            "description": "Names of the sources a rebuild would read."
+          },
+          "new_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "New Sources",
+            "description": "Sources added since (when the dataset uses all)."
+          },
+          "removed_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed Sources",
+            "description": "Sources the run used that are gone now."
+          },
+          "data_changed": {
+            "type": "boolean",
+            "title": "Data Changed",
+            "description": "The approved answers (or decisions) differ from what the run trained on."
+          },
+          "builder_updated": {
+            "type": "boolean",
+            "title": "Builder Updated",
+            "description": "FlipTuned's dataset builder changed since, so a rebuild may differ."
+          },
+          "up_to_date": {
+            "type": "boolean",
+            "title": "Up To Date",
+            "description": "True when a rebuild would give exactly the same dataset."
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked",
+            "description": "Why the run can't be retrained on its data settings, if so."
+          },
+          "current": {
+            "type": "string",
+            "title": "Current",
+            "description": "Fingerprint of the data now; pass it back to retrain as `expected`."
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "What changed, in one or two plain sentences."
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "config_name",
+          "dataset_id",
+          "dataset_name",
+          "examples_then",
+          "approved_then",
+          "approved_now",
+          "pending_review",
+          "sources_now",
+          "new_sources",
+          "removed_sources",
+          "data_changed",
+          "builder_updated",
+          "up_to_date",
+          "current",
+          "summary"
+        ],
+        "title": "DataChanges"
       },
       "DatasetInfo": {
         "properties": {
@@ -5752,6 +5967,73 @@
         },
         "type": "object",
         "title": "ResumeBody"
+      },
+      "RetrainBody": {
+        "properties": {
+          "allow_download": {
+            "type": "boolean",
+            "title": "Allow Download",
+            "description": "Download files if missing.",
+            "default": false
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected",
+            "description": "The `current` fingerprint from data-changes."
+          }
+        },
+        "type": "object",
+        "title": "RetrainBody"
+      },
+      "RetrainStart": {
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/DataChanges"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_built": {
+            "type": "boolean",
+            "title": "Dataset Built",
+            "description": "False when that build already existed and was reused."
+          },
+          "dataset_examples": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Dataset Examples"
+          },
+          "dataset_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dataset Warnings"
+          },
+          "train": {
+            "$ref": "#/components/schemas/TrainStart"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes",
+          "dataset_id",
+          "dataset_built",
+          "dataset_examples",
+          "dataset_warnings",
+          "train"
+        ],
+        "title": "RetrainStart"
       },
       "ReviewFilter": {
         "properties": {

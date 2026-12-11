@@ -88,6 +88,7 @@ export function Review() {
     setSelected(new Set());
     void client.invalidateQueries({ queryKey: ["records"] });
     void client.invalidateQueries({ queryKey: ["record-counts"] });
+    void client.invalidateQueries({ queryKey: ["data-changes"] });
   };
   const decide = useMutation({
     mutationFn: (args: { items: Schemas["ReviewItem"][]; status: Decision }) =>
@@ -128,6 +129,7 @@ export function Review() {
       if (first) setOpen(`${first.source_id}/${first.record_id}`);
       void client.invalidateQueries({ queryKey: ["records"] });
       void client.invalidateQueries({ queryKey: ["record-counts"] });
+      void client.invalidateQueries({ queryKey: ["data-changes"] });
     },
     onError: report,
   });

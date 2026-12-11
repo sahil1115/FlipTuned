@@ -1,11 +1,12 @@
-// Runs: history with filters, compare two runs, open artifacts, export or merge, archive, and a
-// permanent delete that needs the run ID typed back.
+// Runs: history with filters, compare two runs, open artifacts, retrain on the latest data, export
+// or merge, archive, and a permanent delete that needs the run ID typed back.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, rawFetch, type Schemas, unwrap } from "../api/client";
 import { useReportError } from "../App";
 import { JobProgress } from "../components/JobProgress";
+import { RetrainSection } from "../components/Retrain";
 import { Badge, Button, Card, ErrorPanel, Field, inputClass, Spinner, statusTone } from "../components/ui";
 import { fmt } from "../lib/monitor";
 import { monitorHref, type HistoryFilter, useHistory } from "../lib/queries";
@@ -337,6 +338,8 @@ function RunDetail({ runId, run }: { runId: string; run: Run | undefined }) {
             </>
           )}
         </section>
+
+        <RetrainSection runId={runId} status={run?.status} />
 
         <section aria-label="Export" className="space-y-2">
           <h3 className="font-semibold">Export</h3>

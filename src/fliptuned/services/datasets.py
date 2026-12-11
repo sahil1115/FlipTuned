@@ -111,16 +111,27 @@ def _fingerprint_config(config: DatasetConfig) -> dict:
     return data
 
 
-def fingerprint(config: DatasetConfig, tokenizer: dict, items: list[tuple[str, Record]]) -> str:
-    """Hash of everything that shapes the output (record order does not matter)."""
+def fingerprint(
+    config: DatasetConfig,
+    tokenizer: dict,
+    items: list[tuple[str, Record]],
+    builder_version: str = BUILDER_VERSION,
+) -> str:
+    """Hash of everything that shapes the output (record order does not matter).
+    ``builder_version`` lets an older build's fingerprint be recomputed for new data."""
     records = sorted(sha256_hex(source_id, record.model_dump_json()) for source_id, record in items)
     payload = {
-        "builder_version": BUILDER_VERSION,
+        "builder_version": builder_version,
         "config": _fingerprint_config(config),
         "tokenizer": tokenizer,
         "records": records,
     }
     return _sha256_bytes(json.dumps(payload, sort_keys=True).encode("utf-8"))
+
+
+def dataset_id_for(name: str, fingerprint_: str) -> str:
+    """A dataset's ID: its name plus the fingerprint of everything that shaped it."""
+    return f"ds_{sha256_hex(name, fingerprint_)[:12]}"
 
 
 def build_dataset(request: BuildDatasetRequest) -> BuildDatasetResult:
@@ -135,7 +146,7 @@ def build_dataset(request: BuildDatasetRequest) -> BuildDatasetResult:
 
     counter = load_token_counter(entry, allow_download=request.allow_download)
     fingerprint_ = fingerprint(config, counter.identity, items)
-    dataset_id = f"ds_{sha256_hex(config.name, fingerprint_)[:12]}"
+    dataset_id = dataset_id_for(config.name, fingerprint_)
     final_dir = paths.datasets / dataset_id
     with connect(paths.db) as conn:
         existing = repositories.get_dataset(conn, dataset_id)

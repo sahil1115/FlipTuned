@@ -24,6 +24,7 @@ IMPLEMENTED = {
     "evaluate",
     "jobs",
     "train",
+    "retrain",
     "configs",
     "chat",
     "export",

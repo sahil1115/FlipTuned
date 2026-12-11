@@ -19,6 +19,7 @@ from fliptuned.services import export as export_service
 from fliptuned.services import ingest as ingest_service
 from fliptuned.services import jobs as jobs_service
 from fliptuned.services import models as models_service
+from fliptuned.services import retrain as retrain_service
 from fliptuned.services import review as review_service
 from fliptuned.services import runtime
 from fliptuned.services import scan as scan_service
@@ -1119,6 +1120,82 @@ def _finish_training(start, home: str | None, *, detach: bool, as_json: bool, ve
     out(f"Adapter        {r.adapter_path}")
     out(f"Metadata       {outcome.metadata_path}")
     out("Note: falling loss alone doesn't show the model got better; evaluate it next.")
+
+
+@app.command()
+def retrain(
+    run_id: Annotated[str, typer.Argument(help="The run to retrain.", show_default=False)],
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", help="Rebuild the dataset and start training. Without it, only changes show."
+        ),
+    ] = False,
+    allow_download: Annotated[
+        bool,
+        typer.Option("--allow-download", help="Download the tokenizer and model files if missing."),
+    ] = False,
+    detach: DetachOption = False,
+    home: HomeOption = None,
+    as_json: JsonOption = False,
+    verbose: VerboseOption = False,
+) -> None:
+    """Train a run again on your latest approved data, with exactly the same settings.
+
+    Rebuilds the run's dataset with its own settings, saves the run's training config pointing at
+    it as the next version, checks preflight, then trains. Without --yes it only shows what changed.
+    """
+    changes = _call(
+        lambda: retrain_service.data_changes(
+            retrain_service.DataChangesRequest(home=home, run_id=run_id)
+        ),
+        verbose,
+    )
+    if not yes:
+        if as_json:
+            _print_json(changes)
+            return
+        typer.echo(f"Run            {changes.run_id} (config {changes.config_name})")
+        typer.echo(f"Dataset        {changes.dataset_name} ({changes.dataset_id})")
+        typer.echo(
+            "Examples then  " + ", ".join(f"{k} {v}" for k, v in changes.examples_then.items())
+        )
+        typer.echo(f"Approved       {changes.approved_then} then, {changes.approved_now} now")
+        typer.echo(f"Waiting        {changes.pending_review} for review")
+        typer.echo(changes.summary)
+        if changes.up_to_date or changes.blocked:
+            typer.echo("Nothing to retrain.")
+        else:
+            typer.echo("Nothing started. Add --yes to rebuild the dataset and train.")
+        return
+    started = _call(
+        lambda: retrain_service.retrain(
+            retrain_service.RetrainRequest(
+                home=home,
+                run_id=run_id,
+                allow_download=allow_download,
+                expected=changes.current,
+            ),
+            detach=detach,
+        ),
+        verbose,
+    )
+    if as_json and detach:
+        _print_json(started)
+        raise typer.Exit()
+    if not as_json:
+        verb = "Built" if started.dataset_built else "Reused"
+        typer.echo(
+            f"{verb} dataset  {started.dataset_id}: "
+            + ", ".join(f"{k} {v}" for k, v in started.dataset_examples.items())
+        )
+        for warning in started.dataset_warnings:
+            typer.echo(f"  ! {warning}", err=True)
+        start = started.train
+        typer.echo(f"Config         {start.config_name} v{start.config_version}")
+        for check in (c for c in start.preflight.checks if c.status.value == "warn"):
+            typer.echo(f"  ! {check.message}", err=True)
+    _finish_training(started.train, home, detach=detach, as_json=as_json, verbose=verbose)
 
 
 # --------------------------------------------------------------------------- chat

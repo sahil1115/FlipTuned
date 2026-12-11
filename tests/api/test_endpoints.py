@@ -16,7 +16,7 @@ from fliptuned.api.app import openapi_document
 from fliptuned.config.app_home import AppPaths
 from fliptuned.jobs.runner import LocalJobRunner
 from fliptuned.jobs.state import JobType
-from fliptuned.services import chat, evaluation, export, training
+from fliptuned.services import chat, evaluation, export, retrain, training
 from fliptuned.services.errors import FlipTunedError
 from tests.api.conftest import run_job
 from tests.helpers.pipeline import FIXTURES
@@ -214,6 +214,45 @@ def test_config_and_training_endpoints(client: TestClient, home: Path, monkeypat
     state = client.get(f"/api/runs/{run_id}/monitor")
     assert state.status_code == 200 and state.json()["memory"]["pool"] == "RAM"
     assert client.get("/api/runs/run_nope/monitor").status_code == 404
+
+
+def test_data_changes_and_retrain_endpoints(client: TestClient, home: Path, monkeypatch) -> None:
+    from tests.helpers.pipeline import FakeCounter
+
+    monkeypatch.setattr(retrain, "tokenizer_identity", lambda entry: FakeCounter.identity)
+    run_id = make_run(home)
+    changes = client.get(f"/api/runs/{run_id}/data-changes")
+    assert changes.status_code == 200 and changes.json()["up_to_date"] is True
+    assert client.get("/api/runs/run_nope/data-changes").status_code == 404
+    same = client.post(f"/api/runs/{run_id}/retrain", json={})
+    assert same.status_code == 422 and "Nothing changed" in same.json()["error"]["message"]
+
+    record = client.post(
+        "/api/records/search",
+        json={"filter": {"statuses": ["approved"]}, "limit": 1, "offset": 0},
+    ).json()["items"][0]
+    refs = [{"source_id": record["source_id"], "record_id": record["record_id"]}]
+    client.post("/api/records/decisions", json={"records": refs, "status": "rejected"})
+    changed = client.get(f"/api/runs/{run_id}/data-changes").json()
+    assert (
+        changed["data_changed"] is True and changed["approved_now"] == changed["approved_then"] - 1
+    )
+
+    stale = client.post(f"/api/runs/{run_id}/retrain", json={"expected": "0" * 64})
+    assert stale.status_code == 422 and "changed again" in stale.json()["error"]["message"]
+    seen = {}
+
+    def capture(request, *, detach):
+        seen["config"] = Path(request.config_path).read_text(encoding="utf-8")
+        seen["detach"] = detach
+        raise FlipTunedError("captured")
+
+    monkeypatch.setattr(retrain, "start_training", capture)
+    started = client.post(f"/api/runs/{run_id}/retrain", json={"expected": changed["current"]})
+    assert started.status_code == 400 and started.json()["error"]["message"] == "captured"
+    new_ids = {d["id"] for d in client.get("/api/datasets").json()} - {changed["dataset_id"]}
+    assert len(new_ids) == 1 and f"dataset_id: {new_ids.pop()}" in seen["config"]
+    assert seen["detach"] is True and "name: fake" in seen["config"]
 
 
 def test_resume_refused_while_another_job_holds_the_model(client: TestClient, home: Path) -> None:

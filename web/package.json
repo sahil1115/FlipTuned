@@ -1,7 +1,7 @@
 {
   "name": "fliptuned-web",
   "private": true,
-  "version": "0.5.5",
+  "version": "0.5.6",
   "type": "module",
   "description": "FlipTuned web UI (React + TypeScript + Vite), served by `fliptuned serve`.",
   "scripts": {

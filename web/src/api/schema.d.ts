@@ -539,6 +539,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/data-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Changes
+         * @description Whether the run's approved data changed since it was trained.
+         */
+        get: operations["data_changes_api_runs__run_id__data_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/retrain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retrain Run
+         * @description Rebuild the run's dataset from the latest approved data and train with the same settings.
+         */
+        post: operations["retrain_run_api_runs__run_id__retrain_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/exports": {
         parameters: {
             query?: never;
@@ -1398,6 +1438,87 @@ export interface components {
         /** CsvDownloadRequestBody */
         CsvDownloadRequestBody: {
             filter?: components["schemas"]["ReviewFilter"];
+        };
+        /** DataChanges */
+        DataChanges: {
+            /** Run Id */
+            run_id: string;
+            /** Config Name */
+            config_name: string;
+            /**
+             * Dataset Id
+             * @description The dataset the run trained on.
+             */
+            dataset_id: string;
+            /** Dataset Name */
+            dataset_name: string;
+            /**
+             * Examples Then
+             * @description Examples per split in that dataset.
+             */
+            examples_then: {
+                [key: string]: number;
+            };
+            /**
+             * Approved Then
+             * @description Approved answers that dataset was built from.
+             */
+            approved_then: number;
+            /**
+             * Approved Now
+             * @description Approved answers in the same sources now.
+             */
+            approved_now: number;
+            /**
+             * Pending Review
+             * @description Answers in those sources still waiting for review.
+             */
+            pending_review: number;
+            /**
+             * Sources Now
+             * @description Names of the sources a rebuild would read.
+             */
+            sources_now: string[];
+            /**
+             * New Sources
+             * @description Sources added since (when the dataset uses all).
+             */
+            new_sources: string[];
+            /**
+             * Removed Sources
+             * @description Sources the run used that are gone now.
+             */
+            removed_sources: string[];
+            /**
+             * Data Changed
+             * @description The approved answers (or decisions) differ from what the run trained on.
+             */
+            data_changed: boolean;
+            /**
+             * Builder Updated
+             * @description FlipTuned's dataset builder changed since, so a rebuild may differ.
+             */
+            builder_updated: boolean;
+            /**
+             * Up To Date
+             * @description True when a rebuild would give exactly the same dataset.
+             */
+            up_to_date: boolean;
+            /**
+             * Blocked
+             * @description Why the run can't be retrained on its data settings, if so.
+             */
+            blocked?: string | null;
+            /**
+             * Current
+             * @description Fingerprint of the data now; pass it back to retrain as `expected`.
+             */
+            current: string;
+            /**
+             * Summary
+             * @description What changed, in one or two plain sentences.
+             */
+            summary: string;
         };
         /** DatasetInfo */
         DatasetInfo: {
@@ -2328,6 +2449,38 @@ export interface components {
              * @default false
              */
             allow_download: boolean;
+        };
+        /** RetrainBody */
+        RetrainBody: {
+            /**
+             * Allow Download
+             * @description Download files if missing.
+             * @default false
+             */
+            allow_download: boolean;
+            /**
+             * Expected
+             * @description The `current` fingerprint from data-changes.
+             */
+            expected?: string | null;
+        };
+        /** RetrainStart */
+        RetrainStart: {
+            changes: components["schemas"]["DataChanges"];
+            /** Dataset Id */
+            dataset_id: string;
+            /**
+             * Dataset Built
+             * @description False when that build already existed and was reused.
+             */
+            dataset_built: boolean;
+            /** Dataset Examples */
+            dataset_examples: {
+                [key: string]: number;
+            };
+            /** Dataset Warnings */
+            dataset_warnings: string[];
+            train: components["schemas"]["TrainStart"];
         };
         /** ReviewFilter */
         ReviewFilter: {
@@ -4172,6 +4325,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrainStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_changes_api_runs__run_id__data_changes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataChanges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retrain_run_api_runs__run_id__retrain_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetrainBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetrainStart"];
                 };
             };
             /** @description Validation Error */

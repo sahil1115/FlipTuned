@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from fliptuned.api.routes import home_of
-from fliptuned.services import configs, export, monitor, training
+from fliptuned.services import configs, export, monitor, retrain, training
 from fliptuned.services.preflight import PreflightResult
 
 router = APIRouter()
@@ -102,6 +102,31 @@ def resume(run_id: str, payload: ResumeBody, request: Request):
         home=home_of(request), run_id=run_id, allow_download=payload.allow_download
     )
     return training.resume_run(resume_request, detach=True)
+
+
+@router.get("/runs/{run_id}/data-changes", response_model=retrain.DataChanges)
+def data_changes(run_id: str, request: Request):
+    """Whether the run's approved data changed since it was trained."""
+    return retrain.data_changes(retrain.DataChangesRequest(home=home_of(request), run_id=run_id))
+
+
+class RetrainBody(BaseModel):
+    allow_download: bool = Field(default=False, description="Download files if missing.")
+    expected: str | None = Field(
+        default=None, description="The `current` fingerprint from data-changes."
+    )
+
+
+@router.post("/runs/{run_id}/retrain", response_model=retrain.RetrainStart)
+def retrain_run(run_id: str, payload: RetrainBody, request: Request):
+    """Rebuild the run's dataset from the latest approved data and train with the same settings."""
+    retrain_request = retrain.RetrainRequest(
+        home=home_of(request),
+        run_id=run_id,
+        allow_download=payload.allow_download,
+        expected=payload.expected,
+    )
+    return retrain.retrain(retrain_request, detach=True)
 
 
 class ExportBody(BaseModel):

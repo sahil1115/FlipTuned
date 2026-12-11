@@ -31,6 +31,10 @@ sidebar folds into **Menu** at the top.
   already holds, with a short count such as "120 approved answers · 4 waiting". One button takes you
   to the next step, for example **Review 4 answers** or **Check and start training** (which opens
   Preflight for your latest config). When every step is done, the button opens Chat.
+- **Your data changed since your latest model** (only when it did): after you approve, reject or
+  add answers, it says what changed since your latest finished run was trained (for example "134
+  approved answers now, 120 when this run was trained (+14)") and offers **Retrain on your latest
+  data…** (see Runs). It doesn't appear while a run is training.
 - **This machine:** system, memory, accelerator, and which backend Auto picks, with the reason and
   any install suggestion.
 - **Active job:** the job running now, its progress and whether it holds the model. A training job
@@ -239,10 +243,18 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   differs in their effective configs (with a note if they used different datasets).
 - Open a run for its **artifacts** (the run folder's files with sizes; text files such as
   `metadata.json`, `report.md` and `review_sheet.csv` can be downloaded), links to its monitor,
-  evaluation and chat, **export** (the adapter, or a merged standalone model as a job with a 5-prompt
+  evaluation and chat, **Retrain on your latest data** (below), **export** (the adapter, or a merged standalone model as a job with a 5-prompt
   check), **archive** (hides the run and keeps everything; **Restore** brings it back) and
   **Delete permanently**, which asks you to type the run ID and removes the run's adapter,
   checkpoints, evaluations with their judgements, exports in the run folder and job logs.
+- **Retrain on your latest data:** what changed since the run was trained (approved answers then and
+  now, the examples it trained on, new or removed sources, answers still waiting for review, with a
+  link to Review). **Retrain on your latest data…** asks you to confirm, then rebuilds the run's
+  dataset with exactly the settings it was built with, saves the run's training config pointing at
+  the new dataset as its next version, runs the preflight checks and starts training; the run
+  monitor opens for the new run. The old run stays, so you can compare the two. It's disabled, with
+  the reason, when nothing changed or the run is still training. A failed preflight check or another
+  job using the model is shown in place; when the model is busy, nothing is built.
 
 ## Settings
 

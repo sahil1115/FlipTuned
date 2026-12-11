@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, unwrap } from "../api/client";
 import { Journey } from "../components/Journey";
+import { DataChangedNotice } from "../components/Retrain";
 import { Badge, Card, CountList, ErrorPanel, Spinner, Stat, statusTone } from "../components/ui";
 import { monitorHref, useDatasets, useHistory, useJobs, useSources } from "../lib/queries";
 import { fmt } from "../lib/monitor";
@@ -32,6 +33,9 @@ export function Dashboard() {
     <div className="grid gap-4 md:grid-cols-2">
       <div className="md:col-span-2">
         <Journey />
+      </div>
+      <div className="md:col-span-2 empty:hidden">
+        <DataChangedNotice />
       </div>
       <Card title="This machine">
         {doctor.isPending ? (
