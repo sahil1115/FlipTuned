@@ -4,15 +4,29 @@ FlipTuned's defaults are plain LoRA, supervised training (SFT) and one mixed dat
 below is optional. You choose it on the training-config screen under **Fine-tuning technique**,
 on the Dataset screen under **Several tasks and KTO**, or in the config files.
 
-**Status:** added in v0.4.0. These options are unit-tested, but they haven't been run with a real
-model yet: tiny, e2e, CUDA and MLX runs are **not run**. Please report what you find.
+**Status:** added in v0.4.0 and unit-tested. KTO and GRPO were also run with a real model on an
+NVIDIA T4 on Kaggle (2026-12-11, synthetic fixtures only, `qwen2.5-coder-0.5b`, fp16): KTO from the
+base model and after an SFT run, GRPO after an SFT run and from the base model. All four finished,
+and evaluation and chat on the results worked. That check shows the methods run; with 6 rejected
+answers and 15–30 GRPO updates it doesn't show how much they improve answers.
+
+DoRA and rsLoRA were run on the same T4 the same day: on `qwen2.5-coder-0.5b` in fp16 and in QLoRA
+4-bit, and on `qwen2.5-coder-1.5b` in QLoRA 4-bit, each alone and together, then merged, chatted
+with and evaluated, plus KTO started from a DoRA run. All finished. Task instructions with the
+natural mix and with temperature balancing were run there too: training, chat with a task, and
+evaluation all finished. The MLX paths are **not run** with a real model. Please report what you
+find.
 
 ## LoRA variants
 
 - **DoRA** (`lora.variant: dora`): weight-decomposed LoRA. It often does better at low ranks, but
-  it's slower and uses somewhat more memory. It works on every backend.
+  it's slower and uses somewhat more memory. It works on every backend. On a T4, training took
+  about 20% longer than LoRA in fp16 and over twice as long with QLoRA 4-bit; answering before the
+  adapter is merged was also slower (evaluation about 1.9× as long).
 - **rsLoRA** (`lora.use_rslora: true`): rank-stabilized scaling, alpha / sqrt(rank) instead of
-  alpha / rank, which is steadier at high ranks. Transformers + PEFT only.
+  alpha / rank, which is steadier at high ranks. Transformers + PEFT only. At low ranks it makes
+  the adapter's updates larger (at rank 8 and alpha 16, a scale of 5.7 instead of 2), much like a
+  higher learning rate, so validation loss falls faster; that alone doesn't mean better answers.
 
 ## Methods (`method`)
 
@@ -63,13 +77,13 @@ Set a weight to 0 to switch a reward off.
 | Option | Transformers + PEFT (CPU, NVIDIA) | MLX (Apple Silicon) |
 |---|---|---|
 | LoRA | yes | yes |
-| DoRA | yes | yes (not run) |
-| rsLoRA | yes | no |
+| DoRA | yes (run on an NVIDIA T4) | yes (not run) |
+| rsLoRA | yes (run on an NVIDIA T4) | no |
 | SFT | yes | yes |
-| KTO | yes (not run) | no |
-| GRPO | yes (not run) | no |
+| KTO | yes (run on an NVIDIA T4) | no |
+| GRPO | yes (run on an NVIDIA T4) | no |
 | Start from a run | yes | no |
-| Task instructions and balancing | yes | yes (balancing not run) |
+| Task instructions and balancing | yes (run on an NVIDIA T4) | yes (balancing not run) |
 
 On Apple Silicon, choose Transformers + PEFT under Advanced settings to use KTO, GRPO, rsLoRA or
 Start from. It runs on the CPU there.

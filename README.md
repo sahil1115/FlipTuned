@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.1** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.2** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -376,7 +376,7 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.1 (2026-12-11):
+Results for v0.5.2 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
@@ -395,8 +395,21 @@ was installed) trained 28 updates in 82 s, peak GPU memory 0.95 GB; `qwen2.5-cod
 check) passed. Evaluation was still running when the check's 6-minute step limit stopped it: 27 of
 50 answers, about 13 s per answer of up to 512 tokens with the 4-bit model.
 
-Added in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed; training with these options
-has not been run with a real model yet. The `tiny`, `e2e`, `cuda` and Kaggle rows above are from v0.3.0; the Kaggle offline-suite figure too.
+Added in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed. KTO and GRPO on the
+Kaggle T4 (2026-12-11, `scripts/kaggle_t4_check.py --suite methods`, `qwen2.5-coder-0.5b`, fp16):
+SFT 26 updates in 72 s; KTO 14 updates (from the base model in 50 s, after the SFT run in 56 s);
+GRPO after the SFT run 30 updates in 217 s and from the base model 15 updates in 153 s; peak GPU
+memory about 1.05 GB each. Evaluating 5 test items and chat on the KTO and GRPO runs passed, and so
+did `pytest -m slow -k "kto or grpo"` (2 passed, tiny model on the CPU). DoRA and rsLoRA on the
+same T4 (`--suite variants`, 26 updates each, best validation loss): `qwen2.5-coder-0.5b` in fp16,
+LoRA 2.35 in 86 s, DoRA 2.31 in 102 s, rsLoRA 1.69 in 65 s, both 1.68 in 101 s (peak 1.03 GB, 1.20
+GB with DoRA); `qwen2.5-coder-1.5b` in QLoRA 4-bit, DoRA 2.34 in 196 s (2.3 GB), rsLoRA 1.61 in 89 s
+(2.0 GB). The 0.5B runs also passed in QLoRA 4-bit. Merged export, chat and evaluating 5 test items
+passed for DoRA and rsLoRA, and KTO started from a DoRA run passed. Task instructions on the same
+T4 (`--suite multitask`, 0.5B in fp16): the natural mix trained 26 updates in 75 s, temperature
+balancing (2.0) 29 updates in 64 s, because the smallest task is repeated; chat with `--task` and
+evaluating 5 test items passed on both runs.
+The `tiny`, `e2e`, `cuda` and Kaggle rows above are from v0.3.0; the Kaggle offline-suite figure too.
 
 No browser request in the E2E runs left `127.0.0.1`.
 
@@ -408,6 +421,12 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.2** (2026-12-11): every v0.4.0 training option has now been run with a real model on an
+  NVIDIA T4 (Kaggle, synthetic fixtures only): KTO, GRPO, DoRA, rsLoRA, and task instructions with
+  temperature balancing. Training, merged export, chat and evaluation passed for each; results
+  are under "Results" and in `docs/training-methods.md`. `scripts/kaggle_t4_check.py` has three
+  shorter checks for this: `--suite methods`, `--suite variants` and `--suite multitask`. The
+  training methods guide adds DoRA's extra time and rsLoRA's larger scale at low ranks.
 - **v0.5.1** (2026-12-11): a favicon for the web app (a blue "F" with a green tick), so
   browser tabs show FlipTuned and the browser no longer logs a 404 for `/favicon.ico`.
 - **v0.5.0** (2026-12-11): a guided path on the dashboard.

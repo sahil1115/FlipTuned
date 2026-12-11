@@ -51,6 +51,31 @@ the archive (Kaggle may leave it packed) and runs the script. Follow it with `ka
 and fetch the summary with `kaggle kernels output`. A new version of an existing kernel can wait in
 the queue for a long time; deleting the kernel and pushing it again started it at once (2026-12-01).
 
+## KTO and GRPO only
+
+`--suite methods` replaces the steps above with a shorter check of the preference and reward
+methods on `qwen2.5-coder-0.5b`: it builds a dataset with KTO's undesirable examples, trains SFT,
+then KTO (from the base model and from the SFT run), GRPO (from the SFT run and from the base
+model), evaluates 5 test items and asks one chat question on the KTO and GRPO runs, and finishes
+with `pytest -m slow -k "kto or grpo"`. On a T4 it took about 24 minutes (2026-12-11). The
+synthetic fixtures have only 6 rejected answers, so it shows that the methods run, not how much
+they help.
+
+## DoRA and rsLoRA only
+
+`--suite variants` trains `qwen2.5-coder-0.5b` four times in fp16 on the same data and seed: LoRA,
+DoRA, rsLoRA, and DoRA with rsLoRA. It then exports merged models and asks one chat question for
+DoRA and rsLoRA, runs KTO from the DoRA run, trains `qwen2.5-coder-1.5b` with QLoRA 4-bit plus DoRA
+and plus rsLoRA, and evaluates 5 test items on the DoRA and rsLoRA runs. On a T4 it took about 33
+minutes (2026-12-11).
+
+## Several tasks only
+
+`--suite multitask` builds a dataset with an instruction for each of the fixtures' four categories,
+trains `qwen2.5-coder-0.5b` in fp16 with the natural mix and with temperature balancing, asks one
+chat question with `--task`, evaluates 5 test items on both runs and runs the multi-task unit
+tests. On a T4 it took about 15 minutes (2026-12-11).
+
 ## If something fails
 
 - **`torch sees the GPU` prints `available False`.** FlipTuned's CUDA build of PyTorch uses CUDA 13.0,
