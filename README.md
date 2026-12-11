@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.6** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.7** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -117,11 +117,17 @@ The server listens on 127.0.0.1 only, answers only requests for `127.0.0.1:<port
 launch). If port 8765 is taken it uses the next free one; the port can be changed in Settings or with
 `--port`. Without a UI build, `serve` shows a placeholder page.
 
-![Dashboard](docs/screenshots/phase-13/dashboard-dark.png)
+The dashboard leads with what you came for: the next step, then **your latest model**: whether
+fine-tuning helped (in plain words, with the blind comparisons as a bar), how its loss went against
+the run before, and one click to chat with it, compare it or export it.
+
+![Dashboard: the path to a fine-tuned model and your latest model](docs/screenshots/v0.5.7/dashboard.png)
+
+![Your latest model in the dark theme](docs/screenshots/v0.5.7/your-model-dark.png)
 
 | Screen | What you do there |
 |---|---|
-| Dashboard | This machine and its backend, the active job, latest runs with verdicts, data, models, disk use |
+| Dashboard | The next step, your latest model (did fine-tuning help, loss, chat/compare/export), the live job, runs, data, this machine |
 | Data sources | Allow a folder or upload files, scan, map columns, ingest with live progress |
 | Review | Filter, read and approve or reject records (one at a time or in bulk); privacy findings are redacted |
 | Dataset | Build grouped train/valid/test splits; statistics, warnings and exclusions |
@@ -387,7 +393,7 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.6 (2026-12-11):
+Results for v0.5.7 (2026-12-11):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
@@ -396,7 +402,7 @@ Results for v0.5.6 (2026-12-11):
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 105 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 113 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -432,6 +438,21 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.7** (2026-12-11): a dashboard built around your model.
+  - The dashboard used to show eight equal cards (machine specs, an empty "Active job" box, a job
+    log, disk use), and the model you trained showed up only as a small "verdict" badge. Now, under
+    the path to a fine-tuned model, **Your model** shows your newest finished model:
+    - whether fine-tuning helped, in plain words: helped, no clear difference yet, not enough
+      judged yet, didn't help enough, or not measured yet;
+    - the blind comparisons as a bar: fine-tuned better, tie, base model better, each with its count;
+    - its best validation loss and how it moved against the run before, with a small loss chart;
+    - **Chat with this model**, **Compare with the run before** and **Export or retrain**, plus the
+      one next step its verdict calls for (measure it, finish judging, or see the evaluation).
+  - While a job runs, a live strip shows it in plain words with a progress bar; for training it also
+    shows the step, the time left and a link to the run monitor. It's gone when nothing runs.
+  - Machine, backend, models, disk and recent jobs moved into one compact **This machine** strip at
+    the bottom; recent jobs and disk use per folder open on demand.
+  - Runs opens with two runs ticked for comparison from a `#/runs?compare=a,b` link.
 - **v0.5.6** (2026-12-11): retrain on your latest data.
   - New or changed answers used to mean filling in the dataset form again, pointing the training
     config at the new dataset, then preflight and start; any slip made the new run differ from the

@@ -25,7 +25,10 @@ function verdictBadge(run: Run) {
 
 export function Runs() {
   const [filter, setFilter] = useState<HistoryFilter>({});
-  const [compare, setCompare] = useState<string[]>([]);
+  // `#/runs?compare=a,b` (the dashboard's "Compare with the run before") opens with those two ticked.
+  const [compare, setCompare] = useState<string[]>(() =>
+    (routeParams().get("compare") ?? "").split(",").filter(Boolean).slice(0, 2),
+  );
   const selected = routeParams().get("run");
   const runs = useHistory(filter);
   const all = useHistory({ include_archived: true });

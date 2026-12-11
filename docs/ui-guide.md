@@ -35,17 +35,25 @@ sidebar folds into **Menu** at the top.
   add answers, it says what changed since your latest finished run was trained (for example "134
   approved answers now, 120 when this run was trained (+14)") and offers **Retrain on your latest
   data…** (see Runs). It doesn't appear while a run is training.
-- **This machine:** system, memory, accelerator, and which backend Auto picks, with the reason and
-  any install suggestion.
-- **Active job:** the job running now, its progress and whether it holds the model. A training job
-  links to its run monitor.
+- **Active job** (only while a job runs): what it is doing in plain words ("Training", "Building a
+  dataset", …), a progress bar, and for training the step, the time left and **Open the run
+  monitor**.
+- **Your model:** your newest finished model (archived runs are skipped), with **Chat with this
+  model**, **Compare with the run before** (opens Runs with both ticked) and **Export or retrain**.
+  - *Did fine-tuning help?* The latest verdict in plain words: **Fine-tuning helped**, **No clear
+    difference yet**, **Not enough judged yet**, **Fine-tuning didn't help enough**, or **Not
+    measured yet**. When pairs were judged, a bar splits them into fine-tuned better / tie / base
+    model better, each with its count. One button leads to the next step: measure it, finish
+    judging, or see the evaluation.
+  - *Best validation loss* with its step and how it moved against the run before, a small train and
+    validation loss chart, the number of updates, peak memory and exports.
 - **Training runs:** the latest runs with their status, best validation loss, latest verdict and
   number of exports, each linking to its run monitor, plus a link to all runs.
-- **Data:** data sources and datasets.
-- **Models:** how many are in the catalog, downloaded, and estimated to fit here.
-- **Training configs:** the latest saved configs, each with a link to its preflight.
-- **Jobs:** recent jobs with their status, and which job holds the model.
-- **Disk use:** per folder of the app home.
+- **Data:** data sources and datasets. **Training configs:** the latest saved configs, each with a
+  link to its preflight.
+- **This machine** (at the bottom): system, memory, accelerator, which backend Auto picks and why,
+  how many models fit here, and disk used. **Recent jobs** (with the job holding the model) and
+  **Disk use by folder** open on demand.
 
 ## Data sources
 

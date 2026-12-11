@@ -125,7 +125,9 @@ def test_training_config_and_preflight_in_the_ui(server: dict) -> None:
         configs_card = page.get_by_role("region", name="Training configs")
         expect(configs_card.get_by_text("e2e-big v2")).to_be_visible()
         expect(
-            page.get_by_role("region", name="Models").get_by_text("In the catalog")
+            page.get_by_role("region", name="This machine").get_by_text(
+                "In the catalog", exact=False
+            )
         ).to_be_visible()
         page.get_by_role("button", name="Dark theme").click()
         page.screenshot(path=str(SHOTS / "dashboard-dark.png"), full_page=True)
