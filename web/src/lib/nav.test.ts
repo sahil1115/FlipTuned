@@ -26,7 +26,8 @@ const FACTS: JourneyFacts = {
   configs: 1,
   latestConfig: { name: "quick", version: 2 },
   succeededRun: "run_1",
-  evaluatedRun: null,
+  latestEvaluation: "none",
+  measuredBefore: false,
   exported: false,
 };
 

@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.7** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.8** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -393,7 +393,7 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.7 (2026-12-11):
+Results for v0.5.8 (2026-12-12):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
@@ -402,7 +402,7 @@ Results for v0.5.7 (2026-12-11):
 | `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 113 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 114 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -438,6 +438,12 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.8** (2026-12-12): "Measure it" follows your newest model.
+  - The guided path counted "Measure it" as done once any model had a verdict, so after a retrain
+    the dashboard said "Your model is ready" while the new model was unmeasured. The step now looks
+    at your newest finished model (the one under Your model): "Your newest model isn't measured yet"
+    with **Evaluate the newest model**, or **Finish the evaluation** when one was started. The sidebar
+    follows, and the Chat step opens the newest model.
 - **v0.5.7** (2026-12-11): a dashboard built around your model.
   - The dashboard used to show eight equal cards (machine specs, an empty "Active job" box, a job
     log, disk use), and the model you trained showed up only as a small "verdict" badge. Now, under

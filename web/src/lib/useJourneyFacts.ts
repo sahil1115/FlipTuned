@@ -23,7 +23,9 @@ export function useJourneyFacts(): JourneyFacts | null {
   });
   if (!sources.data || !datasets.data || !configs.data || !runs.data) return null;
   const byStatus = records.data?.by_status ?? {};
-  const succeeded = runs.data.filter((r) => r.status === "succeeded");
+  // Archived runs aren't listed by default; the newest of the rest is "your model", as on the dashboard.
+  const succeeded = runs.data.filter((r) => r.status === "succeeded" && !r.archived);
+  const newest = succeeded[0] ?? null;
   const latest = configs.data[0];
   return {
     sources: sources.data.length,
@@ -32,8 +34,9 @@ export function useJourneyFacts(): JourneyFacts | null {
     datasets: datasets.data.length,
     configs: configs.data.length,
     latestConfig: latest ? { name: latest.name, version: latest.version } : null,
-    succeededRun: succeeded[0]?.id ?? null,
-    evaluatedRun: succeeded.find((r) => r.verdict)?.id ?? null,
+    succeededRun: newest?.id ?? null,
+    latestEvaluation: newest?.verdict ? "scored" : newest && newest.evaluations > 0 ? "started" : "none",
+    measuredBefore: succeeded.slice(1).some((r) => r.verdict),
     exported: runs.data.some((r) => r.exports > 0),
   };
 }

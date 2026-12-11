@@ -31,6 +31,8 @@ sidebar folds into **Menu** at the top.
   already holds, with a short count such as "120 approved answers · 4 waiting". One button takes you
   to the next step, for example **Review 4 answers** or **Check and start training** (which opens
   Preflight for your latest config). When every step is done, the button opens Chat.
+  **Measure it** counts your newest model (the one under Your model): after a retrain it is the
+  next step again, with **Evaluate the newest model**, even if an earlier model has a verdict.
 - **Your data changed since your latest model** (only when it did): after you approve, reject or
   add answers, it says what changed since your latest finished run was trained (for example "134
   approved answers now, 120 when this run was trained (+14)") and offers **Retrain on your latest

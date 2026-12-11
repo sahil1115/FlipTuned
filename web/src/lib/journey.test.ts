@@ -10,7 +10,8 @@ const EMPTY: JourneyFacts = {
   configs: 0,
   latestConfig: null,
   succeededRun: null,
-  evaluatedRun: null,
+  latestEvaluation: "none",
+  measuredBefore: false,
   exported: false,
 };
 
@@ -35,12 +36,27 @@ describe("journey", () => {
     expect(train.href).toBe("#/preflight?config=base&version=3");
   });
 
-  it("links evaluation and chat to the right run, and finishes when exported", () => {
-    const facts = { ...EMPTY, sources: 1, approved: 1, datasets: 1, configs: 1, succeededRun: "run_2", evaluatedRun: "run_1" };
+  it("links evaluation and chat to the newest model, and finishes when exported", () => {
+    const facts: JourneyFacts = { ...EMPTY, sources: 1, approved: 1, datasets: 1, configs: 1, succeededRun: "run_2", latestEvaluation: "scored" };
     const steps = journeySteps(facts);
-    expect(steps[5]).toMatchObject({ state: "done", href: "#/evaluation?run=run_2" });
-    expect(steps[6]).toMatchObject({ state: "next", href: "#/chat?run=run_1" });
+    expect(steps[5]).toMatchObject({ state: "done", href: "#/evaluation?run=run_2", detail: "Blind review done; verdict recorded" });
+    expect(steps[6]).toMatchObject({ state: "next", href: "#/chat?run=run_2" });
     expect(states({ ...facts, exported: true }).every((s) => s === "done")).toBe(true);
+  });
+
+  it("asks to measure the newest model even when an older one has a verdict", () => {
+    // After a retrain: the earlier model was measured and exported, the new one not yet.
+    const facts: JourneyFacts = { ...EMPTY, sources: 1, approved: 1, datasets: 1, configs: 1, succeededRun: "run_new", measuredBefore: true, exported: true };
+    const steps = journeySteps(facts);
+    expect(steps[5]).toMatchObject({
+      state: "next",
+      detail: "Your newest model isn't measured yet",
+      action: "Evaluate the newest model",
+      href: "#/evaluation?run=run_new",
+    });
+    expect(steps[6]!.state).toBe("done");
+    expect(journeySteps({ ...facts, latestEvaluation: "started" })[5]).toMatchObject({ state: "next", action: "Finish the evaluation" });
+    expect(journeySteps({ ...facts, measuredBefore: false })[5]).toMatchObject({ action: "Evaluate the model", detail: "Compare against the base model, blind" });
   });
 
   it("marks only the first unfinished step as next, even with later steps done", () => {

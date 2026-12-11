@@ -9,8 +9,10 @@ export interface JourneyFacts {
   datasets: number;
   configs: number;
   latestConfig: { name: string; version: number } | null;
-  succeededRun: string | null; // the most recent succeeded run
-  evaluatedRun: string | null; // the most recent run with a verdict
+  succeededRun: string | null; // the newest succeeded run that isn't archived: "your model"
+  /** How far that newest model got with its evaluation: scored (a verdict), started, or none. */
+  latestEvaluation: "scored" | "started" | "none";
+  measuredBefore: boolean; // an older model has a verdict (the newest one may not, e.g. after a retrain)
   exported: boolean;
 }
 
@@ -74,15 +76,23 @@ export function journeySteps(f: JourneyFacts): JourneyStep[] {
     {
       id: "evaluate",
       title: "Measure it",
-      detail: f.evaluatedRun ? "Blind review done; verdict recorded" : "Compare against the base model, blind",
+      detail:
+        f.latestEvaluation === "scored"
+          ? "Blind review done; verdict recorded"
+          : f.latestEvaluation === "started"
+            ? "Evaluation started; finish judging the blind pairs"
+            : f.measuredBefore
+              ? "Your newest model isn't measured yet"
+              : "Compare against the base model, blind",
       href: routeHref("/evaluation", { run: f.succeededRun ?? undefined }),
-      action: "Evaluate the model",
+      action:
+        f.latestEvaluation === "started" ? "Finish the evaluation" : f.measuredBefore ? "Evaluate the newest model" : "Evaluate the model",
     },
     {
       id: "use",
       title: "Chat and export",
       detail: f.exported ? "Exported" : "Try it, then export the adapter or a merged model",
-      href: routeHref("/chat", { run: f.evaluatedRun ?? f.succeededRun ?? undefined }),
+      href: routeHref("/chat", { run: f.succeededRun ?? undefined }),
       action: "Chat with your model",
     },
   ];
@@ -92,7 +102,8 @@ export function journeySteps(f: JourneyFacts): JourneyStep[] {
     f.datasets > 0,
     f.configs > 0,
     f.succeededRun !== null,
-    f.evaluatedRun !== null,
+    // Measured means the newest model: a verdict on an older one says nothing about a retrain.
+    f.succeededRun !== null && f.latestEvaluation === "scored",
     f.exported,
   ];
   const next = done.indexOf(false);
