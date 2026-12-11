@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.5.2"
+    "version": "0.5.4"
   },
   "paths": {
     "/api/doctor": {

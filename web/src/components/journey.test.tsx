@@ -49,10 +49,22 @@ describe("Journey", () => {
     expect(within(steps).getByText("120 approved answers · 4 waiting")).toBeInTheDocument();
   });
 
+  it("doesn't count records for a folder that is scanned but not ingested yet", async () => {
+    const calls = mockServer({
+      "GET /api/sources": [{ id: "s", name: "faq", status: "scanned" }],
+      "GET /api/datasets": [],
+      "GET /api/configs": [],
+      "GET /api/history": [],
+    });
+    wrap(<Journey />);
+    expect(await screen.findByRole("heading", { name: "Next: Approve answers" })).toBeInTheDocument();
+    expect(calls.some((c) => c.url === "/api/records/search")).toBe(false);
+  });
+
   it("celebrates a finished path and offers chat", async () => {
     const run = { id: "run_1", status: "succeeded", verdict: { verdict: "accepted" }, exports: 1 };
     mockServer({
-      "GET /api/sources": [{ id: "s", name: "faq" }],
+      "GET /api/sources": [{ id: "s", name: "faq", status: "ingested" }],
       "GET /api/datasets": [{ id: "ds_1" }],
       "GET /api/configs": [{ name: "c", version: 1 }],
       "GET /api/history": [run],

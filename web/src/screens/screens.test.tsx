@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,7 +148,7 @@ describe("App shell", () => {
     window.history.replaceState(null, "", "/#/dataset");
     wrap(<App />);
     const nav = screen.getByRole("navigation", { name: "Main" });
-    expect(Array.from(nav.querySelectorAll("a")).map((a) => a.textContent)).toEqual([
+    expect(Array.from(nav.querySelectorAll("[data-nav-label]")).map((label) => label.textContent)).toEqual([
       "Dashboard",
       "Data sources",
       "Review",
@@ -162,7 +162,9 @@ describe("App shell", () => {
       "Runs",
       "Settings",
     ]);
-    expect(screen.getByRole("link", { name: "Dataset" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: /^Dataset/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Dataset" })).toBeInTheDocument();
+    expect(screen.getByText("Prepare your data", { selector: "main p" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Dark theme/ }));
     expect(document.documentElement).toHaveClass("dark");
   });

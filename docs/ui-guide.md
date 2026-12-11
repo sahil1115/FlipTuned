@@ -9,7 +9,19 @@ The UI needs a build first: `npm --prefix web ci && npm --prefix web run build`.
 shows a placeholder page.
 
 The screens (screenshots from the end-to-end tests are in `docs/screenshots/`). Every
-step of the workflow can be done here without the CLI:
+step of the workflow can be done here without the CLI.
+
+## Navigation
+
+The sidebar on the left lists the screens in the order you use them, in three stages: **Prepare
+your data** (Data sources, Review, Dataset), **Train** (Models, Training config, Preflight, Run
+monitor) and **Use your model** (Evaluation, Chat, Runs). Each stage shows how many of its steps are
+done (for example `2/3`), and each step shows its state: a green tick when done, a blue ring and
+**Next** for the next step, an empty circle for later. Two live badges show what needs you:
+**N waiting** on Review when answers are waiting for your decision, and **Running** on Run monitor
+while training runs. **Evaluation** and **Chat** open on your latest fine-tuned model, so you don't
+have to pick it again. Every screen's title says which stage it belongs to. On a narrow window the
+sidebar folds into **Menu** at the top.
 
 ## Dashboard
 
@@ -238,5 +250,6 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
 
 - **Errors** say what went wrong, then what to do; technical details are behind "Details".
 - **Keyboard:** everything works with the keyboard. "Skip to content" is the first Tab stop.
-- **Themes:** light and dark (the button in the header; the first visit follows your OS setting).
+- **Themes:** light and dark (the button at the bottom of the sidebar; the first visit follows your
+  OS setting).
 - **Paths** are shown the way your OS writes them.

@@ -1,8 +1,10 @@
-// App shell: navigation (only the screens that exist), token check, global errors, theme.
+// App shell: the workflow sidebar (only the screens that exist), token check, global errors, theme.
 import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { ApiError, getToken } from "./api/client";
+import { Sidebar } from "./components/Sidebar";
 import { Button, ErrorPanel, Spinner } from "./components/ui";
+import { sectionTitle } from "./lib/nav";
 import { routePath } from "./lib/route";
 import { Dashboard } from "./screens/Dashboard";
 import { DataSources } from "./screens/DataSources";
@@ -105,6 +107,7 @@ export function App() {
   const [, setHash] = useState(() => window.location.hash); // re-render on query changes too
   const [errors, setErrors] = useState<unknown[]>([]);
   const [dark, toggleTheme] = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
   const report = useCallback((error: unknown) => setErrors((list) => [...list, error]), []);
 
   useEffect(() => {
@@ -150,42 +153,32 @@ export function App() {
       >
         Skip to content
       </a>
-      <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
-          <span className="text-lg font-semibold">FlipTuned</span>
-          <nav aria-label="Main" className="flex flex-wrap gap-1">
-            {ROUTES.map((r) => (
-              <a
-                key={r.path}
-                href={`#${r.path}`}
-                aria-current={r.path === route.path ? "page" : undefined}
-                className={`rounded-md px-3 py-1.5 text-sm ${
-                  r.path === route.path
-                    ? "bg-sky-100 font-medium text-sky-900 dark:bg-slate-800 dark:text-sky-200"
-                    : "hover:bg-slate-100 dark:hover:bg-slate-800"
-                }`}
-              >
-                {r.label}
-              </a>
-            ))}
-          </nav>
-          <span className="ml-auto text-xs text-slate-600 dark:text-slate-400">
-            Runs on this computer only · no retrieval at chat time
-          </span>
-          <Button variant="secondary" onClick={toggleTheme} aria-pressed={dark}>
-            {dark ? "Light theme" : "Dark theme"}
-          </Button>
-        </div>
-      </header>
-      <main id="main" tabIndex={-1} className="mx-auto max-w-6xl space-y-4 px-4 py-6 outline-none">
-        {errors.map((error, index) => (
-          <ErrorPanel key={index} error={error} onDismiss={() => setErrors((list) => list.filter((_, i) => i !== index))} />
-        ))}
-        <h1 className="text-2xl font-semibold">{route.label}</h1>
-        <Boundary key={route.path}>
-          <Suspense fallback={<Spinner />}>{route.element()}</Suspense>
-        </Boundary>
-      </main>
+      <div className="lg:flex">
+        <Sidebar
+          routes={ROUTES}
+          path={route.path}
+          dark={dark}
+          onToggleTheme={toggleTheme}
+          open={menuOpen}
+          onToggleOpen={setMenuOpen}
+        />
+        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-6xl space-y-4 px-4 py-6 outline-none lg:px-8">
+          {errors.map((error, index) => (
+            <ErrorPanel key={index} error={error} onDismiss={() => setErrors((list) => list.filter((_, i) => i !== index))} />
+          ))}
+          <div>
+            {sectionTitle(route.path) && (
+              <p className="text-xs font-semibold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+                {sectionTitle(route.path)}
+              </p>
+            )}
+            <h1 className="text-2xl font-semibold">{route.label}</h1>
+          </div>
+          <Boundary key={route.path}>
+            <Suspense fallback={<Spinner />}>{route.element()}</Suspense>
+          </Boundary>
+        </main>
+      </div>
     </ErrorContext.Provider>
   );
 }

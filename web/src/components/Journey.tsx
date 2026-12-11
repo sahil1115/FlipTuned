@@ -1,41 +1,7 @@
 // "Your path to a fine-tuned model": the seven steps from raw Q&A to a model you can chat with,
 // each worked out from the registry, and one clear next action. Shown at the top of the dashboard.
-import { useQuery } from "@tanstack/react-query";
-
-import { api, unwrap } from "../api/client";
-import { type JourneyFacts, type JourneyStep, journeySteps } from "../lib/journey";
-import { useDatasets, useHistory, useSources } from "../lib/queries";
-import { useConfigs } from "../screens/TrainingConfig";
-
-const ALL_RECORDS = { statuses: [], sources: [], only_duplicates: false, include_source_blocks: false };
-
-function useJourneyFacts(): JourneyFacts | null {
-  const sources = useSources();
-  const datasets = useDatasets();
-  const configs = useConfigs();
-  const runs = useHistory({});
-  const records = useQuery({
-    queryKey: ["record-counts"],
-    queryFn: () => unwrap(api.POST("/api/records/search", { body: { filter: ALL_RECORDS, limit: 1, offset: 0 } })),
-    enabled: (sources.data?.length ?? 0) > 0, // nothing to count (and a 404) before the first source
-    refetchInterval: 15_000,
-  });
-  if (!sources.data || !datasets.data || !configs.data || !runs.data) return null;
-  const byStatus = records.data?.by_status ?? {};
-  const succeeded = runs.data.filter((r) => r.status === "succeeded");
-  const latest = configs.data[0];
-  return {
-    sources: sources.data.length,
-    approved: byStatus.approved ?? 0,
-    pending: byStatus.pending_review ?? 0,
-    datasets: datasets.data.length,
-    configs: configs.data.length,
-    latestConfig: latest ? { name: latest.name, version: latest.version } : null,
-    succeededRun: succeeded[0]?.id ?? null,
-    evaluatedRun: succeeded.find((r) => r.verdict)?.id ?? null,
-    exported: runs.data.some((r) => r.exports > 0),
-  };
-}
+import { type JourneyStep, journeySteps } from "../lib/journey";
+import { useJourneyFacts } from "../lib/useJourneyFacts";
 
 function StepMark({ step, index }: { step: JourneyStep; index: number }) {
   const base = "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold";
