@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.8** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.9** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -393,13 +393,13 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.8 (2026-12-12):
+Results for v0.5.9 (2026-12-12):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
 | `pytest` (offline suite) | 508 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
-| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent: in 3 of 8 full runs since 2026-11-18, `test_full_workflow_in_the_ui` timed out reaching the Preflight screen; it passes on its own and in the `e2e` run | not run | 14 passed (without the browser tests) |
+| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent before v0.5.9: `test_full_workflow_in_the_ui` sometimes timed out reaching the Preflight screen (3 of 8 full runs from 2026-11-18, and once in an `e2e` run on 2026-12-12). v0.5.9 makes the test wait for each screen and keep evidence if it fails again; not seen since | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
 | Web lint / Vitest / build | passed / 114 passed / passed | not run | not run |
@@ -438,6 +438,15 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.9** (2026-12-12): steadier end-to-end tests.
+  - The full-workflow UI test sometimes timed out reaching the Preflight screen, with no config
+    saved and nothing kept to show why. The browser tests now wait for each screen's heading after
+    a menu click, because the previous screen can still be showing for a moment (Dataset and
+    Training config both have "Name" and "Model" fields). After "Save and preflight" the test
+    checks that Preflight opened.
+  - If the full-workflow test fails, it keeps a screenshot, the browser console and the server
+    output in its temp folder and prints where.
+  - Tests only; the app itself is unchanged from v0.5.8.
 - **v0.5.8** (2026-12-12): "Measure it" follows your newest model.
   - The guided path counted "Measure it" as done once any model had a verdict, so after a retrain
     the dashboard said "Your model is ready" while the new model was unmeasured. The step now looks

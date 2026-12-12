@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from tests.e2e.conftest import REPO, api
+from tests.e2e.conftest import REPO, api, open_screen
 
 SHOTS = REPO / "docs" / "screenshots" / "phase-11"
 
@@ -62,10 +62,9 @@ def test_training_config_and_preflight_in_the_ui(server: dict) -> None:
         page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
         page.set_default_timeout(60_000)
         page.goto(server["url"])
-        nav = page.get_by_role("navigation", name="Main")
 
         # Models: catalog cards with this machine's estimate
-        nav.get_by_role("link", name="Models").click()
+        open_screen(page, "Models")
         tiny = page.get_by_role("article", name=re.compile("Tiny"))
         # The first catalog read in a fresh server takes a few seconds (it probes the machine).
         expect(tiny.get_by_text("test only", exact=True)).to_be_visible(timeout=60_000)
@@ -73,7 +72,7 @@ def test_training_config_and_preflight_in_the_ui(server: dict) -> None:
         page.screenshot(path=str(SHOTS / "models.png"), full_page=True)
 
         # Training config: beginner view, then save
-        nav.get_by_role("link", name="Training config").click()
+        open_screen(page, "Training config")
         expect(page.get_by_text(re.compile(r"Auto → hf_peft on cpu"))).to_be_visible()
         page.get_by_label("Name", exact=True).fill("e2e-quick")
         page.get_by_label("Model").select_option("tiny-qwen2")
@@ -121,7 +120,7 @@ def test_training_config_and_preflight_in_the_ui(server: dict) -> None:
         page.screenshot(path=str(SHOTS / "preflight-pass.png"), full_page=True)
 
         # Dashboard cards for the new screens
-        nav.get_by_role("link", name="Dashboard").click()
+        open_screen(page, "Dashboard")
         configs_card = page.get_by_role("region", name="Training configs")
         expect(configs_card.get_by_text("e2e-big v2")).to_be_visible()
         expect(

@@ -16,6 +16,7 @@ import time
 import urllib.request
 from collections import deque
 from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -120,6 +121,35 @@ def api(server: dict, method: str, path: str, body: dict | None = None) -> dict:
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.loads(response.read())
+
+
+def open_screen(page, name: str) -> None:
+    """Open a screen from the main navigation and wait until it has replaced the old one.
+
+    The app switches screens on ``hashchange``, which React renders a moment later, so right after
+    the click the old screen can still be showing and the next step could act on its fields (the
+    Dataset and Training config screens both have "Name" and "Model").
+    """
+    from playwright.sync_api import expect
+
+    page.get_by_role("navigation", name="Main").get_by_role("link", name=name).click()
+    expect(page.get_by_role("heading", level=1, name=name, exact=True)).to_be_visible()
+
+
+@contextmanager
+def evidence_on_failure(page, server: dict, folder: Path, console: list[str]) -> Iterator[None]:
+    """If the block fails, keep a screenshot, the page's console and the server's output in ``folder``."""
+    try:
+        yield
+    except BaseException:
+        folder.mkdir(parents=True, exist_ok=True)
+        with suppress(Exception):  # the page may be gone; keep the rest
+            page.screenshot(path=str(folder / "failure.png"), full_page=True)
+        (folder / "console.txt").write_text("\n".join(console), encoding="utf-8")
+        output = "".join(list(server["output"]))
+        (folder / "server-output.txt").write_text(output, encoding="utf-8")
+        print(f"Evidence of the failure: {folder}")
+        raise
 
 
 @pytest.fixture(autouse=True)

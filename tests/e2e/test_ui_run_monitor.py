@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from tests.e2e.conftest import REPO, api, launch, stop
+from tests.e2e.conftest import REPO, api, launch, open_screen, stop
 
 SHOTS = REPO / "docs" / "screenshots" / "phase-12"
 
@@ -117,10 +117,9 @@ def test_run_start_watch_cancel_resume(server: dict, model: str, extra: dict) ->
             return page
 
         page = open_page(server["url"])
-        nav = page.get_by_role("navigation", name="Main")
 
         # Preflight → Start: the monitor opens for the new run
-        nav.get_by_role("link", name="Preflight").click()
+        open_screen(page, "Preflight")
         page.get_by_label("Download model files if they're missing").check()
         expect(page.get_by_text(re.compile(r"^Ready to train"))).to_be_visible(timeout=300_000)
         page.get_by_role("button", name="Start training").click()
@@ -160,8 +159,7 @@ def test_run_start_watch_cancel_resume(server: dict, model: str, extra: dict) ->
         page.wait_for_function(STEP_MOVED, arg=before, timeout=120_000)
 
         # A second model job: Preflight names the holder and keeps Start disabled; the API refuses
-        nav = page.get_by_role("navigation", name="Main")
-        nav.get_by_role("link", name="Preflight").click()
+        open_screen(page, "Preflight")
         expect(
             page.get_by_text(
                 re.compile(r"^Another job is using the model: job_\w+ \(train, running\)")

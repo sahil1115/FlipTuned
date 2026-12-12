@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from tests.e2e.conftest import REPO, api
+from tests.e2e.conftest import REPO, api, open_screen
 
 SHOTS = REPO / "docs" / "screenshots" / "phase-10"
 
@@ -46,11 +46,10 @@ def test_data_flow_in_the_ui(server: dict, tmp_path: Path) -> None:
         expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
         # the machine probe (torch import) can take a while on a cold start
         expect(page.get_by_text("Auto → hf_peft")).to_be_visible(timeout=60_000)
-        nav = page.get_by_role("navigation", name="Main")
         page.screenshot(path=str(SHOTS / "dashboard.png"), full_page=True)
 
         # Data sources: allow the folder, browse to it, scan, ingest
-        nav.get_by_role("link", name="Data sources").click()
+        open_screen(page, "Data sources")
         page.get_by_label("Add a folder").fill(str(data))
         page.get_by_role("button", name="Add folder").click()
         browse = page.get_by_role("region", name="Browse")
@@ -66,7 +65,7 @@ def test_data_flow_in_the_ui(server: dict, tmp_path: Path) -> None:
         page.screenshot(path=str(SHOTS / "data-sources.png"), full_page=True)
 
         # Review: open a record, then approve every pending one
-        nav.get_by_role("link", name="Review").click()
+        open_screen(page, "Review")
         expect(page.get_by_role("region", name="Records (9)")).to_be_visible()
         page.get_by_role("list", name="Records").get_by_role("button").first.click()
         expect(page.get_by_role("heading", name="Answer")).to_be_visible()
@@ -76,7 +75,7 @@ def test_data_flow_in_the_ui(server: dict, tmp_path: Path) -> None:
         expect(page.get_by_text("No records match these filters.")).to_be_visible()
 
         # Dataset: build with the tiny test model, then read the statistics
-        nav.get_by_role("link", name="Dataset").click()
+        open_screen(page, "Dataset")
         page.get_by_label("Name").fill("e2e")
         page.get_by_label("Model").select_option("tiny-qwen2")
         page.get_by_label(re.compile("Download the tokenizer")).check()
