@@ -6,6 +6,7 @@ import { api, unwrap } from "../api/client";
 import { useConfigs } from "../screens/TrainingConfig";
 import type { JourneyFacts } from "./journey";
 import { useDatasets, useHistory, useSources } from "./queries";
+import { isSettled } from "./spotlight";
 
 const ALL_RECORDS = { statuses: [], sources: [], only_duplicates: false, include_source_blocks: false };
 
@@ -35,7 +36,8 @@ export function useJourneyFacts(): JourneyFacts | null {
     configs: configs.data.length,
     latestConfig: latest ? { name: latest.name, version: latest.version } : null,
     succeededRun: newest?.id ?? null,
-    latestEvaluation: newest?.verdict ? "scored" : newest && newest.evaluations > 0 ? "started" : "none",
+    // Scored means a verdict to rely on: "inconclusive" with test answers still unjudged is only started.
+    latestEvaluation: !newest ? "none" : isSettled(newest.verdict) ? "scored" : newest.verdict || newest.evaluations > 0 ? "started" : "none",
     measuredBefore: succeeded.slice(1).some((r) => r.verdict),
     exported: runs.data.some((r) => r.exports > 0),
   };

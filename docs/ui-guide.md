@@ -32,7 +32,10 @@ sidebar folds into **Menu** at the top.
   to the next step, for example **Review 4 answers** or **Check and start training** (which opens
   Preflight for your latest config). When every step is done, the button opens Chat.
   **Measure it** counts your newest model (the one under Your model): after a retrain it is the
-  next step again, with **Evaluate the newest model**, even if an earlier model has a verdict.
+  next step again, with **Evaluate the newest model**, even if an earlier model has a verdict. It
+  is done only when the verdict is settled: while test answers are still unjudged, the button is
+  **Finish judging**, and on the dashboard it takes you straight to the blind review in Your model
+  (keys 1, 2 and 3 work at once).
 - **Your data changed since your latest model** (only when it did): after you approve, reject or
   add answers, it says what changed since your latest finished run was trained (for example "134
   approved answers now, 120 when this run was trained (+14)") and offers **Retrain on your latest
@@ -42,6 +45,14 @@ sidebar folds into **Menu** at the top.
   monitor**.
 - **Your model:** your newest finished model (archived runs are skipped), with **Chat with this
   model**, **Compare with the run before** (opens Runs with both ticked) and **Export or retrain**.
+  - *Judge the answers* (while the newest model's evaluation still needs judging): the blind review
+    happens right in this card. You see the question (and, on demand, the approved answer), answer A
+    and answer B side by side, and choose **A is better**, **B is better** or **Tie**; keys 1, 2
+    and 3 do the same while the card has focus. A bar counts the pairs judged; your choices are saved
+    as you go, so you can leave and come back. After the last pair FlipTuned scores the evaluation
+    and the card shows the verdict. While the answers are still being generated, the card shows that
+    job's progress instead. **Open the full review** goes to Evaluation (to go back to a pair, or to
+    use the review sheet).
   - *Did fine-tuning help?* The latest verdict in plain words: **Fine-tuning helped**, **No clear
     difference yet**, **Not enough judged yet**, **Fine-tuning didn't help enough**, or **Not
     measured yet**. When pairs were judged, a bar splits them into fine-tuned better / tie / base

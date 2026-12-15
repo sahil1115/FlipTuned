@@ -55,7 +55,7 @@ describe("journey", () => {
       href: "#/evaluation?run=run_new",
     });
     expect(steps[6]!.state).toBe("done");
-    expect(journeySteps({ ...facts, latestEvaluation: "started" })[5]).toMatchObject({ state: "next", action: "Finish the evaluation" });
+    expect(journeySteps({ ...facts, latestEvaluation: "started" })[5]).toMatchObject({ state: "next", action: "Finish judging" });
     expect(journeySteps({ ...facts, measuredBefore: false })[5]).toMatchObject({ action: "Evaluate the model", detail: "Compare against the base model, blind" });
   });
 

@@ -86,7 +86,7 @@ export function journeySteps(f: JourneyFacts): JourneyStep[] {
               : "Compare against the base model, blind",
       href: routeHref("/evaluation", { run: f.succeededRun ?? undefined }),
       action:
-        f.latestEvaluation === "started" ? "Finish the evaluation" : f.measuredBefore ? "Evaluate the newest model" : "Evaluate the model",
+        f.latestEvaluation === "started" ? "Finish judging" : f.measuredBefore ? "Evaluate the newest model" : "Evaluate the model",
     },
     {
       id: "use",

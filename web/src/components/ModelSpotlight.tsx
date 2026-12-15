@@ -1,6 +1,7 @@
 // The dashboard's "Your model" spotlight: the newest fine-tuned model, whether fine-tuning helped (in plain words,
-// with the blind comparisons as a bar), how its loss went, and the next thing to do with it. While a job runs,
-// ActiveJob shows it live above.
+// with the blind comparisons as a bar), how its loss went, and the next thing to do with it. While its evaluation
+// still needs judging, the blind review happens right in this card (QuickJudge). While a job runs, ActiveJob shows
+// it live above.
 import { useQuery } from "@tanstack/react-query";
 import { Line, LineChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
 
@@ -8,8 +9,10 @@ import { api, type Schemas, unwrap } from "../api/client";
 import { etaText, fmt, type LossPoint } from "../lib/monitor";
 import { monitorHref, useHistory } from "../lib/queries";
 import { routeHref } from "../lib/route";
-import { jobWords, lossChange, pickSpotlight, type Tone, verdictView, whenWords } from "../lib/spotlight";
+import { jobWords, lossChange, needsJudging, pickSpotlight, type Tone, type VerdictView, verdictView, whenWords } from "../lib/spotlight";
+import { MUTED, PRIMARY, SECONDARY } from "./buttonStyles";
 import { chartRows } from "./LossChart";
+import { QuickJudge } from "./QuickJudge";
 
 const TONE: Record<Tone, { mark: string; icon: string; ring: string; label: string }> = {
   good: { mark: "bg-emerald-600 text-white", icon: "✓", ring: "border-l-emerald-500", label: "Good" },
@@ -18,10 +21,6 @@ const TONE: Record<Tone, { mark: string; icon: string; ring: string; label: stri
   none: { mark: "bg-sky-700 text-white dark:bg-sky-600", icon: "?", ring: "border-l-sky-500", label: "To do" },
 };
 
-const BTN = "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold focus:outline-none focus:ring-4";
-const PRIMARY = `${BTN} bg-sky-700 text-white shadow-sm hover:bg-sky-800 focus:ring-sky-300 dark:bg-sky-600 dark:hover:bg-sky-500 dark:focus:ring-sky-800`;
-const SECONDARY = `${BTN} border border-slate-300 bg-white text-slate-900 hover:bg-slate-50 focus:ring-slate-200 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:focus:ring-slate-700`;
-const MUTED = "text-slate-600 dark:text-slate-400";
 
 function useRunMonitor(runId: string | null, live = false) {
   return useQuery({
@@ -106,13 +105,13 @@ function Sparkline({ points }: { points: LossPoint[] }) {
   );
 }
 
-function LossPanel({ run, previous }: { run: Schemas["RunSummary"]; previous: Schemas["RunSummary"] | null }) {
+function LossPanel({ run, previous, wide = false }: { run: Schemas["RunSummary"]; previous: Schemas["RunSummary"] | null; wide?: boolean }) {
   const monitor = useRunMonitor(run.id);
   const change = lossChange(run, previous);
   const result = monitor.data?.result as { peak_memory_gb?: number; steps_done?: number; total_steps?: number } | null | undefined;
   const best = monitor.data?.best;
   return (
-    <div className="space-y-3">
+    <div className={wide ? "grid items-center gap-4 md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)_minmax(0,16rem)]" : "space-y-3"}>
       <div>
         <p className={`text-xs font-medium uppercase tracking-wide ${MUTED}`}>Best validation loss</p>
         <p className="text-2xl font-semibold tabular-nums">{run.best_eval_loss != null ? fmt(run.best_eval_loss) : "—"}</p>
@@ -129,7 +128,7 @@ function LossPanel({ run, previous }: { run: Schemas["RunSummary"]; previous: Sc
           )}
         </p>
       </div>
-      {monitor.data && <Sparkline points={monitor.data.points} />}
+      <div className="min-w-0">{monitor.data && <Sparkline points={monitor.data.points} />}</div>
       <dl className="grid grid-cols-3 gap-2 text-xs">
         <div>
           <dt className={MUTED}>Updates</dt>
@@ -156,11 +155,8 @@ export function ModelSpotlight() {
   const { run, previous } = pickSpotlight(history.data ?? []);
   if (!run) return null;
   const view = verdictView(run);
-  const tone = TONE[view.tone];
-  // The header's primary action is chatting; the verdict panel then links to the evidence instead of repeating it.
-  const verdictAction = view.action.href.startsWith("#/chat")
-    ? { label: "See the evaluation", href: routeHref("/evaluation", { run: run.id, eval: run.verdict?.evaluation_id }) }
-    : view.action;
+  const judging = needsJudging(run);
+  const verdict = <VerdictPanel run={run} view={view} />;
   return (
     <section aria-label="Your model" className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
       <div className="flex flex-col gap-4 border-b border-slate-200 p-5 xl:flex-row xl:items-center xl:justify-between dark:border-slate-700">
@@ -193,31 +189,55 @@ export function ModelSpotlight() {
           </a>
         </div>
       </div>
-      <div className="grid md:grid-cols-5">
-        <div className={`space-y-4 border-l-4 p-5 md:col-span-3 ${tone.ring}`}>
-          <p className={`text-xs font-medium uppercase tracking-wide ${MUTED}`}>Did fine-tuning help?</p>
-          <div className="flex items-start gap-3">
-            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg font-bold ${tone.mark}`} aria-hidden="true">
-              {tone.icon}
-            </span>
-            <div className="space-y-1">
-              <h3 className="text-2xl font-semibold leading-tight">
-                <span className="sr-only">{tone.label}: </span>
-                {view.headline}
-              </h3>
-              <p className="max-w-xl text-sm text-slate-700 dark:text-slate-300">{view.detail}</p>
-            </div>
+      {judging ? (
+        // The blind review gets the full width (two answers side by side); the loss summary sits below it.
+        <>
+          <div className="border-l-4 border-l-sky-500">
+            <QuickJudge run={run} fallback={verdict} />
           </div>
-          {view.split && <SplitBar {...view.split} />}
-          <a className={view.tone === "none" ? PRIMARY : SECONDARY} href={verdictAction.href}>
-            {verdictAction.label} <span aria-hidden="true">→</span>
-          </a>
+          <div className="border-t border-slate-200 bg-slate-50/60 p-5 dark:border-slate-700 dark:bg-slate-950/30">
+            <LossPanel run={run} previous={previous} wide />
+          </div>
+        </>
+      ) : (
+        <div className="grid md:grid-cols-5">
+          <div className={`border-l-4 md:col-span-3 ${TONE[view.tone].ring}`}>{verdict}</div>
+          <div className="border-t border-slate-200 bg-slate-50/60 p-5 md:col-span-2 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-950/30">
+            <LossPanel run={run} previous={previous} />
+          </div>
         </div>
-        <div className="border-t border-slate-200 bg-slate-50/60 p-5 md:col-span-2 md:border-l md:border-t-0 dark:border-slate-700 dark:bg-slate-950/30">
-          <LossPanel run={run} previous={previous} />
+      )}
+    </section>
+  );
+}
+
+/** Whether fine-tuning helped, in plain words, with the blind comparisons as a bar and the next action. */
+function VerdictPanel({ run, view }: { run: Schemas["RunSummary"]; view: VerdictView }) {
+  const tone = TONE[view.tone];
+  // The header's primary action is chatting; the verdict panel then links to the evidence instead of repeating it.
+  const action = view.action.href.startsWith("#/chat")
+    ? { label: "See the evaluation", href: routeHref("/evaluation", { run: run.id, eval: run.verdict?.evaluation_id }) }
+    : view.action;
+  return (
+    <div className="space-y-4 p-5">
+      <p className={`text-xs font-medium uppercase tracking-wide ${MUTED}`}>Did fine-tuning help?</p>
+      <div className="flex items-start gap-3">
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg font-bold ${tone.mark}`} aria-hidden="true">
+          {tone.icon}
+        </span>
+        <div className="space-y-1">
+          <h3 className="text-2xl font-semibold leading-tight">
+            <span className="sr-only">{tone.label}: </span>
+            {view.headline}
+          </h3>
+          <p className="max-w-xl text-sm text-slate-700 dark:text-slate-300">{view.detail}</p>
         </div>
       </div>
-    </section>
+      {view.split && <SplitBar {...view.split} />}
+      <a className={view.tone === "none" ? PRIMARY : SECONDARY} href={action.href}>
+        {action.label} <span aria-hidden="true">→</span>
+      </a>
+    </div>
   );
 }
 

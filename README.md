@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.9** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.10** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -118,16 +118,19 @@ launch). If port 8765 is taken it uses the next free one; the port can be change
 `--port`. Without a UI build, `serve` shows a placeholder page.
 
 The dashboard leads with what you came for: the next step, then **your latest model**: whether
-fine-tuning helped (in plain words, with the blind comparisons as a bar), how its loss went against
-the run before, and one click to chat with it, compare it or export it.
+fine-tuning helped, how its loss went against the run before, and one click to chat with it, compare
+it or export it. While its evaluation still needs judging, you judge the blind pairs right there:
+the question, answer A and answer B side by side, and **A is better**, **B is better** or **Tie**
+(keys 1, 2 and 3). After the last pair the verdict appears in the same place, with the comparisons
+as a bar.
 
-![Dashboard: the path to a fine-tuned model and your latest model](docs/screenshots/v0.5.7/dashboard.png)
+![Judging blind pairs on the dashboard (the answers in this picture are synthetic demo text)](docs/screenshots/v0.5.10/judge-on-dashboard.png)
 
-![Your latest model in the dark theme](docs/screenshots/v0.5.7/your-model-dark.png)
+![The verdict after judging, in the dark theme](docs/screenshots/v0.5.10/verdict-dark.png)
 
 | Screen | What you do there |
 |---|---|
-| Dashboard | The next step, your latest model (did fine-tuning help, loss, chat/compare/export), the live job, runs, data, this machine |
+| Dashboard | The next step, your latest model (judge its blind pairs, then did fine-tuning help, loss, chat/compare/export), the live job, runs, data, this machine |
 | Data sources | Allow a folder or upload files, scan, map columns, ingest with live progress |
 | Review | Filter, read and approve or reject records (one at a time or in bulk); privacy findings are redacted |
 | Dataset | Build grouped train/valid/test splits; statistics, warnings and exclusions |
@@ -393,16 +396,16 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.9 (2026-12-12):
+Results for v0.5.10 (2026-12-15):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
 | `pytest` (offline suite) | 508 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
-| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent before v0.5.9: `test_full_workflow_in_the_ui` sometimes timed out reaching the Preflight screen (3 of 8 full runs from 2026-11-18, and once in an `e2e` run on 2026-12-12). v0.5.9 makes the test wait for each screen and keep evidence if it fails again; not seen since | not run | 14 passed (without the browser tests) |
+| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent before v0.5.9: `test_full_workflow_in_the_ui` sometimes timed out reaching the Preflight screen (3 of 8 full runs from 2026-11-18, and once in an `e2e` run on 2026-12-12). v0.5.9 makes the test wait for each screen and keep evidence if it fails again; not seen since (3 full `e2e` runs) | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 114 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 118 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -438,6 +441,19 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.10** (2026-12-15): judge the blind pairs on the dashboard.
+  - The dashboard could say "Your model is ready" while its own card said "0 of 16 test answers
+    judged", and finishing meant leaving for the Evaluation screen. Now, while your newest model's
+    evaluation needs judging, the Your model card holds the blind review: the question, answer A
+    and answer B side by side, **A is better**, **B is better** or **Tie** (keys 1, 2 and 3 while
+    the card has focus), and a bar of the pairs judged. After the last pair FlipTuned scores the
+    evaluation and the verdict appears in the same place. While the answers are still being
+    generated, the card shows that job's progress.
+  - **Measure it** on the guided path is done only once the verdict is settled. Until then its button
+    is **Finish judging**, which on the dashboard scrolls to the review and focuses it.
+  - Web tests wait up to 5 s for the UI before failing (was 1 s): with every core busy, a Review
+    test failed 1 run in 3.
+  - Version note: this release is v0.5.10 because v0.5.7 already exists (the "Your model" dashboard).
 - **v0.5.9** (2026-12-12): steadier end-to-end tests.
   - The full-workflow UI test sometimes timed out reaching the Preflight screen, with no config
     saved and nothing kept to show why. The browser tests now wait for each screen's heading after

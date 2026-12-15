@@ -2,6 +2,17 @@
 // each worked out from the registry, and one clear next action. Shown at the top of the dashboard.
 import { type JourneyStep, journeySteps } from "../lib/journey";
 import { useJourneyFacts } from "../lib/useJourneyFacts";
+import { JUDGE_ID } from "./QuickJudge";
+
+/** "Finish judging" on the dashboard: go to the blind review in the "Your model" card instead of another screen. */
+function judgeHere(event: React.MouseEvent<HTMLAnchorElement>) {
+  const card = document.getElementById(JUDGE_ID);
+  if (!card || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  card.scrollIntoView?.({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  card.focus({ preventScroll: true }); // keys 1, 2 and 3 judge straight away
+}
 
 function StepMark({ step, index }: { step: JourneyStep; index: number }) {
   const base = "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold";
@@ -58,6 +69,7 @@ export function Journey() {
         <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
           <a
             href={next?.href ?? steps.at(-1)?.href ?? "#/chat"}
+            onClick={next?.id === "evaluate" && facts.latestEvaluation === "started" ? judgeHere : undefined}
             className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-5 py-3 text-base font-semibold text-white shadow-sm hover:bg-sky-800 focus:outline-none focus:ring-4 focus:ring-sky-300 dark:bg-sky-600 dark:hover:bg-sky-500"
           >
             {next ? next.action : "Chat with your model"}

@@ -23,6 +23,19 @@ export function pickSpotlight(runs: Run[]): { run: Run | null; previous: Run | n
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** A verdict to rely on: accepted or rejected, or inconclusive with every test answer judged. */
+export function isSettled(v: Run["verdict"]): boolean {
+  if (!v) return false;
+  if (v.verdict !== "inconclusive") return true;
+  const judged = v.judged ?? (v.wins ?? 0) + (v.losses ?? 0) + (v.ties ?? 0);
+  return judged >= (v.test_items ?? judged);
+}
+
+/** The model has an evaluation still to judge (or whose answers are being written): judge it on the dashboard. */
+export function needsJudging(run: Run): boolean {
+  return run.verdict ? !isSettled(run.verdict) : run.evaluations > 0;
+}
+
 export function verdictView(run: Run): VerdictView {
   const evaluation = (evalId?: string) => routeHref("/evaluation", { run: run.id, eval: evalId });
   const v = run.verdict;
@@ -65,7 +78,7 @@ export function verdictView(run: Run): VerdictView {
       split,
     };
   }
-  if (judged < total) {
+  if (!isSettled(v)) {
     return {
       tone: "warn",
       headline: "Not enough judged yet",
