@@ -1,6 +1,6 @@
 # FlipTuned
 
-Version **v0.5.10** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
+Version **v0.5.11** · Apache-2.0 · by Sahil ([@sahil1115](https://github.com/sahil1115))
 
 **Limits first.** Fine-tuning does not reliably memorize documents or recall facts, and because FlipTuned
 prohibits retrieval at inference time, this is a structural limit, not a tuning problem. The model keeps its
@@ -310,7 +310,9 @@ see whether the fine-tuned model still wins. A few pairs are shown twice with A 
 result can say how consistent your judging was. Falling training loss alone doesn't mean the model got better. Details:
 [docs/evaluation.md](docs/evaluation.md).
 
-![Evaluation results](docs/screenshots/phase-13/evaluation-results.png)
+![An evaluation's results: the fine-tuned model ahead 9 to 2, how consistent the judging was, and how much more evidence a clear verdict needs (synthetic judgements on the fixture data)](docs/screenshots/v0.5.11/evaluation-evidence.png)
+
+![Starting an evaluation with your own test questions and a system prompt for the base model](docs/screenshots/v0.5.11/evaluation-start.png)
 
 ## 9. Chat and export
 
@@ -341,6 +343,8 @@ numbers stay tiny; real drift moves them. The Runs screen shows both under each 
 `--gguf q8_0` (8-bit, about half the size) also writes the merged model as one GGUF file in `gguf/`,
 with an Ollama `Modelfile` next to it. In the web app it's **Export for Ollama** on the Runs screen,
 which shows the command to copy. Then:
+
+![Export for Ollama on the Runs screen, with the ollama create command to copy](docs/screenshots/v0.5.11/export-ollama.png)
 
 ```text
 ollama create fliptuned-<run-name> -f "<export folder>/gguf/Modelfile"
@@ -527,6 +531,8 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
   - **Judging consistency:** by default 3 pairs come back at the end of the blind review with A and
     B swapped. Only the first judgement counts; the result says how many repeats got the same
     result. A 14-item evaluation now has 16 pairs to review.
+  - New README screenshots in `docs/screenshots/v0.5.11/`: the evaluation results and start form,
+    and Export for Ollama.
 - **v0.5.10** (2026-12-15): judge the blind pairs on the dashboard.
   - The dashboard could say "Your model is ready" while its own card said "0 of 16 test answers
     judged", and finishing meant leaving for the Evaluation screen. Now, while your newest model's
