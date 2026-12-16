@@ -10,6 +10,7 @@ import { CodeText } from "../components/CodeText";
 import { JobProgress } from "../components/JobProgress";
 import { RunPicker } from "../components/RunPicker";
 import { Badge, Button, Card, ErrorPanel, Field, inputClass, Spinner, Stat, statusTone } from "../components/ui";
+import { extraQuestionsError, splitQuestions } from "../lib/evaluationForm";
 import { routeHref, routeParams } from "../lib/route";
 
 type Judgement = "A" | "B" | "tie";
@@ -50,6 +51,18 @@ function Evaluations({ runId, selected }: { runId: string; selected: string | nu
   const [limit, setLimit] = useState("");
   const [allowDownload, setAllowDownload] = useState(false);
   const [evidenceLevel, setEvidenceLevel] = useState<"standard" | "small_dataset">("standard");
+  const [extraText, setExtraText] = useState("");
+  const extraQuestions = splitQuestions(extraText);
+  const extraError = extraQuestionsError(extraQuestions);
+  const [promptBase, setPromptBase] = useState(false);
+  const [basePrompt, setBasePrompt] = useState("");
+  const basePromptError = !promptBase
+    ? null
+    : !basePrompt.trim()
+      ? "Write the system prompt, or untick the box."
+      : basePrompt.trim().length > 8000
+        ? "At most 8000 characters."
+        : null;
   const limitError = limit && !(Number.isInteger(Number(limit)) && Number(limit) >= 1) ? "Use a whole number of 1 or more." : null;
   const start = useMutation({
     mutationFn: () =>
@@ -59,7 +72,11 @@ function Evaluations({ runId, selected }: { runId: string; selected: string | nu
           body: {
             limit: limit ? Number(limit) : null,
             allow_download: allowDownload,
-            config: { evidence_level: evidenceLevel },
+            config: {
+              evidence_level: evidenceLevel,
+              ...(extraQuestions.length ? { extra_questions: extraQuestions } : {}),
+              ...(promptBase ? { base_system_prompt: basePrompt.trim() } : {}),
+            },
           },
         }),
       ),
@@ -102,12 +119,48 @@ function Evaluations({ runId, selected }: { runId: string; selected: string | nu
               <option value="small_dataset">Small dataset (20 test items, 10 decisive reviews; weaker evidence)</option>
             </select>
           </Field>
+          <div className="basis-full">
+            <Field
+              label={`Your own test questions (optional${extraQuestions.length ? `: ${extraQuestions.length}` : ""})`}
+              htmlFor="ev-extra"
+              hint="Questions not in your data, to judge on top of the test split. Separate them with a line that holds only ---. They join the verdict; questions already in the dataset are refused."
+              error={extraError}
+            >
+              <textarea
+                id="ev-extra"
+                className={`${inputClass} min-h-24 w-full font-mono`}
+                value={extraText}
+                onChange={(e) => setExtraText(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="basis-full space-y-2">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={promptBase} onChange={(e) => setPromptBase(e.target.checked)} />
+              Compare with the base model given a system prompt I write (did I need to fine-tune?)
+            </label>
+            {promptBase && (
+              <Field
+                label="System prompt for the base model"
+                htmlFor="ev-base-prompt"
+                hint="Describe your conventions as well as you can. The base model answers the test questions with it; the fine-tuned model keeps its training prompt. If the fine-tuned model still wins, fine-tuning added something a prompt didn't."
+                error={basePromptError}
+              >
+                <textarea
+                  id="ev-base-prompt"
+                  className={`${inputClass} min-h-24 w-full`}
+                  value={basePrompt}
+                  onChange={(e) => setBasePrompt(e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
           <label className="flex items-center gap-2 pb-6">
             <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
             Download model files if they're missing
           </label>
           <div className="pb-6">
-            <Button onClick={() => start.mutate()} disabled={!!limitError || start.isPending}>
+            <Button onClick={() => start.mutate()} disabled={!!limitError || !!extraError || !!basePromptError || start.isPending}>
               {start.isPending ? "Starting…" : "Start an evaluation"}
             </Button>
           </div>
@@ -263,10 +316,16 @@ function Review({ info }: { info: Info }) {
               <h3 className="font-semibold">Question</h3>
               <CodeText text={current.question} />
             </section>
-            <details>
-              <summary className="cursor-pointer">Approved answer (reference)</summary>
-              <CodeText text={current.reference} />
-            </details>
+            {current.reference == null ? (
+              <p className="text-slate-600 dark:text-slate-300">
+                Your own question: there's no approved answer, so judge on what you know.
+              </p>
+            ) : (
+              <details>
+                <summary className="cursor-pointer">Approved answer (reference)</summary>
+                <CodeText text={current.reference} />
+              </details>
+            )}
             <div className="grid gap-3 lg:grid-cols-2">
               <section aria-label="Answer A" className="space-y-1 rounded-md border border-slate-200 p-2 dark:border-slate-700">
                 <h3 className="font-semibold">Answer A</h3>
@@ -372,6 +431,12 @@ export function Verdict({ result }: { result: Schemas["ScoreResult"] }) {
           </span>
           <span>Evidence level: {result.evidence_level.replace("_", " ")}</span>
         </div>
+        {result.base_prompt === "custom" && (
+          <p>
+            Compared with the base model given your own system prompt: this verdict says whether fine-tuning beat
+            prompting.
+          </p>
+        )}
         {result.evidence_level !== "standard" && (
           <p className="text-amber-700 dark:text-amber-300">
             Thresholds are lower than the standard level (50 test items, 20 decisive reviews); treat this verdict as weaker
@@ -384,6 +449,19 @@ export function Verdict({ result }: { result: Schemas["ScoreResult"] }) {
               <li key={r}>{r}</li>
             ))}
           </ul>
+        )}
+        {result.consistency?.message && (
+          <p aria-label="Judging consistency">
+            <span className="font-medium">Judging consistency: </span>
+            {result.consistency.message}
+          </p>
+        )}
+        {result.evidence_hint && (
+          <p aria-label="More evidence">
+            <span className="font-medium">More evidence: </span>
+            {result.evidence_hint.message} A bigger test share in the dataset split gives the evaluation more items to
+            judge.
+          </p>
         )}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Test set size" value={result.test_items} />

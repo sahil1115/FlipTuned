@@ -121,8 +121,9 @@ def _method_checks(
         if manifest is not None:
             n_bad = (manifest.preference or {}).get("kto_undesirable", 0)
             fix = (
-                "Rebuild the dataset with preference.kto_undesirable_from_rejected: true, and "
-                "reject some answers in Review."
+                "Rebuild the dataset with preference.kto_undesirable_from_rejected: true and "
+                "reject some answers in Review, or list judged evaluations in "
+                "preference.kto_undesirable_from_evaluations."
             )
             if n_bad == 0:
                 out.append(_check("kto_data", F, "The dataset has no undesirable examples.", fix))
@@ -279,6 +280,20 @@ def run_preflight(
                     F,
                     "use_rslora is not available on MLX (Apple Silicon).",
                     "Turn use_rslora off, or set backend: hf_peft.",
+                )
+            )
+        hf_only = [
+            name
+            for name in ("neftune_noise_alpha", "loraplus_lr_ratio")
+            if getattr(training.hf_peft, name) is not None
+        ]
+        if hf_only and selection.backend is Backend.MLX:
+            checks.append(
+                _check(
+                    "hf_peft_options",
+                    F,
+                    f"{', '.join(hf_only)} is not available on MLX (Apple Silicon).",
+                    "Remove it from training.hf_peft, or set backend: hf_peft.",
                 )
             )
         checks += _method_checks(config, selection, training, manifest)

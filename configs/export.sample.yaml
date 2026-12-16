@@ -1,3 +1,6 @@
 # Sample export config.
 kind: export
 merge: false
+# Also write the merged model as one GGUF file with an Ollama Modelfile: none, f16 or q8_0.
+# Anything but none implies merge.
+gguf: none

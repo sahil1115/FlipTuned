@@ -15,17 +15,21 @@ reviewed items (equal to all of its items at full review coverage).
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
 
 from fliptuned.config.models import AcceptanceCriteria
-from fliptuned.evaluation.stats import sign_test
+from fliptuned.evaluation.stats import MAX_PAIRS_NEEDED, pairs_needed, sign_test
 
 CATEGORY_MIN_ITEMS = 5
 _EPS = 1e-9
 
 VerdictName = Literal["accepted", "rejected", "inconclusive"]
+TARGET_POWER = 0.8
+# Criteria that more reviewed test items can change; any other unmet criterion gets no hint.
+_MORE_EVIDENCE_HELPS = {"test_items", "review_coverage", "non_tied_pairs", "sign_test"}
 
 
 class CategoryResult(BaseModel):
@@ -91,9 +95,36 @@ class Criterion(BaseModel):
         return "—" if self.threshold is None else self._display(self.threshold)
 
 
+class EvidenceHint(BaseModel):
+    """How much more evidence a clear verdict would likely need, if the trend so far holds."""
+
+    win_rate: float = Field(
+        description="Estimated fine-tuned share of pairs with a winner: (wins + 1) / (decided + 2)."
+    )
+    decided_pairs_now: int
+    decided_pairs_needed: int | None = Field(
+        description=(
+            f"Pairs with a winner for an {TARGET_POWER:.0%} chance of a clear sign test at that "
+            f"rate (and the minimum the verdict asks for). None: more than {MAX_PAIRS_NEEDED}."
+        )
+    )
+    test_items_now: int
+    test_items_needed: int | None = Field(
+        description="Test items that would give that many pairs with a winner at the tie rate so far."
+    )
+    message: str
+
+
 class Verdict(BaseModel):
     verdict: VerdictName
     reasons: list[str] = Field(description="The unmet criteria that decided the verdict.")
+    evidence_hint: EvidenceHint | None = Field(
+        default=None,
+        description=(
+            "Set when the verdict isn't accepted, the fine-tuned model is ahead, and only the "
+            "amount of evidence stands in the way."
+        ),
+    )
     review_coverage: float
     non_tied_pairs: int
     sign_test_p: float
@@ -212,13 +243,70 @@ def decide(inputs: VerdictInputs, acceptance: AcceptanceCriteria) -> Verdict:
             break
     else:
         reasons = []
+    unmet_names = {c.name for c in criteria if c.applicable and not c.met}
+    hint = (
+        evidence_hint(inputs, a)
+        if verdict != "accepted" and unmet_names <= _MORE_EVIDENCE_HELPS
+        else None
+    )
     return Verdict(
         verdict=verdict,
         reasons=reasons,
+        evidence_hint=hint,
         review_coverage=coverage,
         non_tied_pairs=non_tied,
         sign_test_p=p_value,
         criteria=criteria,
         inputs=inputs,
         acceptance=acceptance,
+    )
+
+
+def evidence_hint(inputs: VerdictInputs, acceptance: AcceptanceCriteria) -> EvidenceHint | None:
+    """If the fine-tuned model keeps winning at the rate seen so far, how many pairs with a
+    winner, and how many test items, would give a clear verdict with an 80% chance.
+
+    The rate is smoothed, (wins + 1) / (decided + 2), so 3 wins out of 3 isn't read as
+    "always wins". ``None`` until the fine-tuned model is ahead.
+    """
+    wins, losses = inputs.wins, inputs.losses
+    decided = wins + losses
+    if wins <= losses or inputs.judged == 0:
+        return None
+    rate = (wins + 1) / (decided + 2)
+    needed = pairs_needed(rate, acceptance.sign_test_alpha, TARGET_POWER)
+    decided_share = decided / inputs.judged
+    if needed is not None:
+        needed = max(needed, acceptance.min_non_tied_pairs)
+    items = (
+        max(math.ceil(needed / decided_share), acceptance.min_test_items)
+        if needed is not None
+        else None
+    )
+    seen = f"So far the fine-tuned model won {wins} of {decided} pairs with a winner."
+    if needed is None:
+        message = (
+            f"{seen} Its lead is small: confirming it would take more than {MAX_PAIRS_NEEDED} "
+            "such pairs, so more test items alone are unlikely to settle it."
+        )
+    else:
+        ties = (
+            f", or about {items} test items at your tie rate so far"
+            if inputs.ties
+            else f", or about {items} test items"
+        )
+        message = (
+            f"{seen} If it keeps winning about {rate:.0%} of them, about {needed} such pairs "
+            f"give an {TARGET_POWER:.0%} chance of a clear result{ties} "
+            f"(this evaluation has {inputs.test_items})."
+        )
+    if decided < 10:
+        message += " With this few reviews, treat the estimate as rough."
+    return EvidenceHint(
+        win_rate=rate,
+        decided_pairs_now=decided,
+        decided_pairs_needed=needed,
+        test_items_now=inputs.test_items,
+        test_items_needed=items,
+        message=message,
     )

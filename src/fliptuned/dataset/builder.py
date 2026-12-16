@@ -1,6 +1,7 @@
 """Plan a dataset build from records whose review status is already applied (pure, no I/O).
 
-Steps: select approved ``qa_pair`` records → dedup → token-length check → group → split.
+Steps: select approved ``qa_pair`` records → dedup → token-length check → near-duplicate
+clusters → group → judged losses (their groups are pinned to train) → split.
 Every input record ends up either in exactly one partition or in ``exclusions`` with one reason,
 so the counts always reconcile. Nothing depends on input order: records are sorted by a stable
 key first.
@@ -17,9 +18,11 @@ from pydantic import BaseModel
 
 from fliptuned.config.models import DatasetConfig, RecordStatus
 from fliptuned.dataset.grouping import GroupAssignment, assign_groups, question_key
+from fliptuned.dataset.near_duplicates import clusters, near_pairs
 from fliptuned.dataset.split import PARTITIONS, SplitResult, split_groups
 from fliptuned.inference.prompting import with_task_instruction
 from fliptuned.models.tokenizer import TokenCounter
+from fliptuned.privacy.scanner import SecretScanner
 from fliptuned.records.hashing import dedup_key, normalize_for_dedup, sha256_hex
 from fliptuned.records.schema import Record, RecordType
 
@@ -74,6 +77,39 @@ class Duplicate:
 
 
 @dataclass
+class NearDuplicate:
+    """Two included records whose questions are reworded copies (kept, same group)."""
+
+    source_id: str
+    record_id: str
+    other_source_id: str
+    other_record_id: str
+    similarity: float
+
+
+@dataclass(frozen=True)
+class JudgedLoss:
+    """A blind-review pair the base model won. The fine-tuned model's answer becomes a KTO
+    undesirable example for that question, and the question's group goes to train."""
+
+    evaluation_id: str
+    source_id: str
+    record_id: str
+    question: str = field(repr=False)  # the user message the evaluation asked
+    answer: str = field(repr=False)  # the fine-tuned model's losing answer
+
+
+# Judged-loss outcomes, in the order they are checked.
+LOSS_USED = "used"
+LOSS_NOT_IN_DATASET = "record_not_in_dataset"
+LOSS_QUESTION_CHANGED = "question_changed"
+LOSS_SAME_AS_APPROVED = "same_as_approved_answer"
+LOSS_PRIVACY = "privacy_finding"
+LOSS_REPEATED = "repeated"
+LOSS_TOO_LONG = "over_max_seq_length"
+
+
+@dataclass
 class DatasetPlan:
     input_records: int
     partitions: dict[str, list[Example]]
@@ -82,6 +118,9 @@ class DatasetPlan:
     split: SplitResult
     warnings: list[BuildWarning] = field(default_factory=list)
     undesirable: list[Example] = field(default_factory=list)
+    near_duplicates: list[NearDuplicate] = field(default_factory=list)
+    from_rejected: int = 0
+    judged_losses: dict[str, int] = field(default_factory=dict)  # outcome -> count
 
     def excluded_by_reason(self) -> dict[str, int]:
         return dict(sorted(Counter(e.reason for e in self.exclusions).items()))
@@ -110,7 +149,10 @@ def example_order_key(seed: int, source_id: str, record_id: str) -> str:
 
 
 def plan_dataset(
-    items: Sequence[tuple[str, Record]], config: DatasetConfig, counter: TokenCounter
+    items: Sequence[tuple[str, Record]],
+    config: DatasetConfig,
+    counter: TokenCounter,
+    losses: Sequence[JudgedLoss] = (),
 ) -> DatasetPlan:
     ordered = sorted(items, key=stable_key)
     exclusions: list[Exclusion] = []
@@ -146,12 +188,35 @@ def plan_dataset(
             continue
         examples.append(Example(source_id, record, tokens, truncated=too_long))
 
+    near: list[NearDuplicate] = []
+    near_labels = None
+    if config.near_duplicate_threshold is not None:
+        pairs = near_pairs(
+            [e.record.question or "" for e in examples], config.near_duplicate_threshold
+        )
+        near_labels = clusters(len(examples), pairs)
+        near = [
+            NearDuplicate(
+                examples[p.a].source_id,
+                examples[p.a].record.id,
+                examples[p.b].source_id,
+                examples[p.b].record.id,
+                p.similarity,
+            )
+            for p in pairs
+            if question_key(examples[p.a].record) != question_key(examples[p.b].record)
+        ]
     for example, group in zip(
-        examples, assign_groups([(e.source_id, e.record) for e in examples]), strict=True
+        examples,
+        assign_groups([(e.source_id, e.record) for e in examples], near_labels),
+        strict=True,
     ):
         example.group = group
     sizes = Counter(e.group.key for e in examples if e.group)
-    split = split_groups(sizes, config.split.model_dump(), config.seed)
+    from_losses, loss_counts = _judged_losses(examples, losses, config, counter)
+    group_of = {(e.source_id, e.record.id): e.group.key for e in examples if e.group}
+    pinned = {group_of[(x.source_id, x.record.id)] for x in from_losses}
+    split = split_groups(sizes, config.split.model_dump(), config.seed, pinned=pinned)
 
     partitions: dict[str, list[Example]] = {p: [] for p in PARTITIONS}
     for example in examples:
@@ -167,9 +232,17 @@ def plan_dataset(
         exclusions=exclusions,
         duplicates=duplicates,
         split=split,
+        near_duplicates=near,
     )
     if config.preference.kto_undesirable_from_rejected:
         plan.undesirable = _undesirable(ordered, partitions, config, counter)
+        plan.from_rejected = len(plan.undesirable)
+    if config.preference.kto_undesirable_from_evaluations:
+        plan.judged_losses = dict(sorted(loss_counts.items()))
+        plan.undesirable = sorted(
+            plan.undesirable + from_losses,
+            key=lambda e: example_order_key(config.seed, e.source_id, e.record.id),
+        )
     plan.warnings = _warnings(plan, sizes, config)
     return plan
 
@@ -211,6 +284,55 @@ def _undesirable(
     return found
 
 
+def _judged_losses(
+    examples: Sequence[Example],
+    losses: Sequence[JudgedLoss],
+    config: DatasetConfig,
+    counter: TokenCounter,
+) -> tuple[list[Example], Counter[str]]:
+    """KTO undesirable examples from judged losses: the record must still be in this build with
+    the same question, the answer must differ from the approved one, and neither the record nor
+    the generated answer may have a privacy finding (built-in patterns). The same losing answer
+    from two evaluations counts once."""
+    by_ref = {(e.source_id, e.record.id): e for e in examples}
+    scanner = SecretScanner()
+    counts: Counter[str] = Counter()
+    seen: set[tuple[str, str, str]] = set()
+    found: list[Example] = []
+    instructions = config.multitask.task_instructions
+    for loss in sorted(losses, key=lambda x: (x.source_id, x.record_id, x.evaluation_id, x.answer)):
+        example = by_ref.get((loss.source_id, loss.record_id))
+        if example is None:
+            counts[LOSS_NOT_IN_DATASET] += 1
+            continue
+        record = example.record
+        if canonical_messages(config.system_prompt, record, instructions)[1]["content"] != (
+            loss.question
+        ):
+            counts[LOSS_QUESTION_CHANGED] += 1
+            continue
+        answer = normalize_for_dedup(loss.answer)
+        if not answer or answer == normalize_for_dedup(record.answer or ""):
+            counts[LOSS_SAME_AS_APPROVED] += 1
+            continue
+        if record.privacy_flags or scanner.scan(loss.answer, "answer"):
+            counts[LOSS_PRIVACY] += 1
+            continue
+        key = (loss.source_id, loss.record_id, sha256_hex(answer))
+        if key in seen:
+            counts[LOSS_REPEATED] += 1
+            continue
+        bad = record.model_copy(update={"answer": loss.answer})
+        tokens = counter.count(canonical_messages(config.system_prompt, bad, instructions))
+        if tokens > config.max_seq_length:
+            counts[LOSS_TOO_LONG] += 1
+            continue
+        seen.add(key)
+        found.append(Example(loss.source_id, bad, tokens, truncated=False))
+        counts[LOSS_USED] += 1
+    return found, counts
+
+
 def _exclusion_reason(record: Record) -> str | None:
     if record.record_type is not RecordType.QA_PAIR:
         return REASON_NOT_QA
@@ -234,6 +356,16 @@ def cross_partition_duplicates(partitions: dict[str, list[Example]]) -> int:
         for examples in partitions.values()
         for e in examples
         if len(seen[question_key(e.record)]) > 1
+    )
+
+
+def near_duplicates_across_partitions(plan: DatasetPlan) -> int:
+    """Near-duplicate pairs whose records ended up in different partitions."""
+    where = {(e.source_id, e.record.id): p for p in PARTITIONS for e in plan.partitions[p]}
+    return sum(
+        1
+        for n in plan.near_duplicates
+        if where[(n.source_id, n.record_id)] != where[(n.other_source_id, n.other_record_id)]
     )
 
 
@@ -286,6 +418,18 @@ def _warnings(plan: DatasetPlan, sizes: Counter[str], config: DatasetConfig) -> 
                     ),
                 )
             )
+    near_leaks = near_duplicates_across_partitions(plan)
+    if near_leaks:
+        warnings.append(
+            BuildWarning(
+                code="near_duplicates_across_partitions",
+                message=(
+                    f"{near_leaks} pair(s) of near-duplicate questions are in different partitions "
+                    "(their explicit groups differ). The test set may overstate quality; review "
+                    "them in near_duplicates.json."
+                ),
+            )
+        )
     leaks = cross_partition_duplicates(plan.partitions)
     if leaks:
         warnings.append(
@@ -374,12 +518,30 @@ def _warnings(plan: DatasetPlan, sizes: Counter[str], config: DatasetConfig) -> 
                     "questions stay as written: " + ", ".join(missing) + ".",
                 )
             )
-    if config.preference.kto_undesirable_from_rejected and len(plan.undesirable) < 10:
+    kto = config.preference
+    if (kto.kto_undesirable_from_rejected or kto.kto_undesirable_from_evaluations) and len(
+        plan.undesirable
+    ) < 10:
         warnings.append(
             BuildWarning(
                 code="few_undesirable_examples",
-                message=f"Only {len(plan.undesirable)} rejected answers can be used as KTO's "
-                "undesirable examples; KTO needs more to learn from.",
+                message=f"Only {len(plan.undesirable)} undesirable examples (rejected answers "
+                "and lost blind-review answers) can be used; KTO needs more to learn from.",
+            )
+        )
+    if kto.kto_undesirable_from_evaluations:
+        used = plan.judged_losses.get(LOSS_USED, 0)
+        skipped = sum(plan.judged_losses.values()) - used
+        warnings.append(
+            BuildWarning(
+                code="judged_losses_in_train",
+                message=(
+                    f"{used} answer(s) the fine-tuned model lost in blind review became KTO "
+                    "undesirable examples; their questions are now in train, so this dataset's "
+                    "test set is smaller and its results don't compare one to one with the "
+                    "earlier evaluation."
+                    + (f" {skipped} loss(es) were not used (see the manifest)." if skipped else "")
+                ),
             )
         )
     too_long = sum(1 for e in plan.exclusions if e.reason == REASON_TOO_LONG)

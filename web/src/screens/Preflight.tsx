@@ -82,7 +82,7 @@ export function Preflight() {
 }
 
 function Checks({ name, version, allowDownload }: { name: string; version: number | undefined; allowDownload: boolean }) {
-  const body = { saved_name: name, saved_version: version ?? null, allow_download: allowDownload };
+  const body = { saved_name: name, saved_version: version ?? null, allow_download: allowDownload, then_evaluate: false };
   const preflight = useQuery({
     queryKey: ["preflight", name, version, allowDownload],
     queryFn: () => unwrap(api.POST("/api/preflight", { body })),
@@ -91,8 +91,9 @@ function Checks({ name, version, allowDownload }: { name: string; version: numbe
   const jobs = useJobs(50);
   const client = useQueryClient();
   const report = useReportError();
+  const [thenEvaluate, setThenEvaluate] = useState(false);
   const start = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/runs", { body })),
+    mutationFn: () => unwrap(api.POST("/api/runs", { body: { ...body, then_evaluate: thenEvaluate } })),
     onSuccess: (started) => {
       void client.invalidateQueries({ queryKey: ["jobs"] });
       void client.invalidateQueries({ queryKey: ["runs"] });
@@ -136,6 +137,11 @@ function Checks({ name, version, allowDownload }: { name: string; version: numbe
           ))}
         </ul>
         <Summary result={result} />
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={thenEvaluate} onChange={(e) => setThenEvaluate(e.target.checked)} />
+          When training finishes, generate the evaluation answers too (base and fine-tuned model, so blind review can
+          start)
+        </label>
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={() => start.mutate()} disabled={!canStart} aria-describedby="pf-start-note">
             Start training

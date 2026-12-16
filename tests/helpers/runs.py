@@ -111,7 +111,10 @@ class FakeBackend:
         yield first
         yield " " + second
 
-    def merge(self, entry, selection, model_dir, adapter_path, out_dir: Path) -> MergeResult:
+    def merge(
+        self, entry, selection, model_dir, adapter_path, out_dir: Path, *, dequantize=False
+    ) -> MergeResult:
+        self.merge_dequantize = dequantize
         out_dir.mkdir(parents=True)
         (out_dir / "model.safetensors").write_bytes(b"merged")
         return MergeResult(path=str(out_dir), precision="fp32", notes=[])

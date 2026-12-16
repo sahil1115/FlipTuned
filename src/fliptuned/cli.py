@@ -483,6 +483,9 @@ def _processed_audit(dataset: str, home: str | None, as_json: bool, verbose: boo
     for name, p in result.partitions.items():
         _section(f"By group source: {name}", p.by_group_source)
     _section("Excluded", result.excluded)
+    out(
+        f"Near-duplicates {result.near_duplicates} pair(s) of reworded questions (grouped together)"
+    )
     _warnings(result.warnings)
 
 
@@ -696,6 +699,11 @@ def build_dataset(
     _section("Excluded", c.excluded)
     g = result.groups
     out(f"Groups         {g.total} (largest {g.largest_size}, {g.largest_share:.1%})")
+    if c.near_duplicates:
+        out(
+            f"Near-duplicates {c.near_duplicates} pair(s) of reworded questions, grouped together "
+            "(near_duplicates.json; review them on the Review screen)"
+        )
     _warnings(result.warnings)
     out(f"Folder         {result.path}")
 
@@ -928,6 +936,10 @@ def evaluate(
     if as_json:
         _print_json(outcome)
         return
+    _render_evaluation(outcome)
+
+
+def _render_evaluation(outcome) -> None:
     out = typer.echo
     out(f"Evaluation     {outcome.evaluation_id} of run {outcome.run_id}")
     reused = "reused" if outcome.baseline_reused else "generated and saved"
@@ -1013,9 +1025,15 @@ def _render_score(r) -> None:
             f"Regression set base {r.regression_pass_base:.1f}%, "
             f"fine-tuned {r.regression_pass_tuned:.1f}%"
         )
+    if r.base_prompt == "custom":
+        out("Compared with  the base model given your own system prompt (fine-tuning vs prompting)")
     out(f"Verdict        {r.verdict.upper()}")
     for reason in r.reasons:
         out(f"  - {reason}")
+    if r.evidence_hint is not None:
+        out(f"More evidence  {r.evidence_hint.message}")
+    if r.consistency is not None and r.consistency.message:
+        out(f"Consistency    {r.consistency.message}")
     out("Criteria")
     for c in r.criteria:
         state = "n/a" if not c.applicable else ("met" if c.met else "NOT MET")
@@ -1056,6 +1074,13 @@ def train(
     allow_download: Annotated[
         bool, typer.Option("--allow-download", help="Download the model files if missing.")
     ] = False,
+    then_evaluate: Annotated[
+        bool,
+        typer.Option(
+            "--then-evaluate",
+            help="When training finishes, generate the evaluation answers too (its own job).",
+        ),
+    ] = False,
     detach: DetachOption = False,
     home: HomeOption = None,
     as_json: JsonOption = False,
@@ -1063,7 +1088,10 @@ def train(
 ) -> None:
     """Fine-tune the model with LoRA on the dataset (runs as a job; checks preflight first)."""
     request = training_service.TrainRequest(
-        config_path=config, home=home, allow_download=allow_download
+        config_path=config,
+        home=home,
+        allow_download=allow_download,
+        then_evaluate=then_evaluate,
     )
     if dry_run:
         result = _call(lambda: training_service.preflight(request), verbose)
@@ -1081,10 +1109,20 @@ def train(
         warnings = [c for c in start.preflight.checks if c.status.value == "warn"]
         for check in warnings:
             typer.echo(f"  ! {check.message}", err=True)
-    _finish_training(start, home, detach=detach, as_json=as_json, verbose=verbose)
+    _finish_training(
+        start, home, detach=detach, as_json=as_json, verbose=verbose, then_evaluate=then_evaluate
+    )
 
 
-def _finish_training(start, home: str | None, *, detach: bool, as_json: bool, verbose: bool):
+def _finish_training(
+    start,
+    home: str | None,
+    *,
+    detach: bool,
+    as_json: bool,
+    verbose: bool,
+    then_evaluate: bool = False,
+):
     job = start.job
     if detach:
         if as_json:
@@ -1093,14 +1131,39 @@ def _finish_training(start, home: str | None, *, detach: bool, as_json: bool, ve
             typer.echo(f"Run           {start.run_id}")
             typer.echo(f"Job           {job.id} (train) started in the background")
             typer.echo(f"Follow it     fliptuned jobs follow {job.id}")
+            if then_evaluate:
+                typer.echo("Then          evaluation answers start when training finishes")
         raise typer.Exit()
     typer.echo(f"Run {start.run_id}, job {job.id} (train)", err=True)
     _call(lambda: jobs_service.run_inline(home, job.id, _print_progress), verbose)
     outcome = _call(
         lambda: jobs_service.job_result(home, job.id, training_service.TrainOutcome), verbose
     )
+    follow = outcome.follow_up
+    evaluation = None
+    if follow is not None and follow.job_id and not follow.detached:
+        typer.echo(f"Evaluation {follow.evaluation_id}, job {follow.job_id} (evaluate)", err=True)
+        _call(lambda: jobs_service.run_inline(home, follow.job_id, _print_progress), verbose)
+        evaluation = _call(
+            lambda: jobs_service.job_result(
+                home, follow.job_id, evaluation_service.EvaluationOutcome
+            ),
+            verbose,
+        )
     if as_json:
-        _print_json(outcome)
+        if follow is None:
+            _print_json(outcome)
+        else:
+            typer.echo(
+                json.dumps(
+                    {
+                        "training": outcome.model_dump(mode="json"),
+                        "evaluation": evaluation.model_dump(mode="json") if evaluation else None,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
         return
     r = outcome.result
     out = typer.echo
@@ -1119,7 +1182,14 @@ def _finish_training(start, home: str | None, *, detach: bool, as_json: bool, ve
         out(f"Resume         {r.resume_note}")
     out(f"Adapter        {r.adapter_path}")
     out(f"Metadata       {outcome.metadata_path}")
-    out("Note: falling loss alone doesn't show the model got better; evaluate it next.")
+    if follow is not None and follow.error:
+        out(f"Evaluation     not started: {follow.error}")
+        if follow.hint:
+            out(f"What to do     {follow.hint}")
+    if evaluation is not None:
+        _render_evaluation(evaluation)
+    elif follow is None or follow.error:
+        out("Note: falling loss alone doesn't show the model got better; evaluate it next.")
 
 
 @app.command()
@@ -1345,6 +1415,15 @@ def export(
             "uses more disk).",
         ),
     ] = False,
+    gguf: Annotated[
+        export_service.GgufChoice | None,
+        typer.Option(
+            "--gguf",
+            help="Also write a GGUF file with an Ollama Modelfile: f16 or q8_0 (implies "
+            "--merge; Qwen2 and Qwen3 models).",
+            show_default=False,
+        ),
+    ] = None,
     config: Annotated[
         str | None,
         typer.Option("--config", help="Export config (YAML).", show_default=False),
@@ -1357,12 +1436,14 @@ def export(
     as_json: JsonOption = False,
     verbose: VerboseOption = False,
 ) -> None:
-    """Export a run's adapter with its metadata; optionally a merged standalone model."""
+    """Export a run's adapter with its metadata; optionally a merged standalone model, and a
+    GGUF file for Ollama, llama.cpp or LM Studio."""
     request = export_service.ExportRequest(
         home=home,
         run_id=run,
         config_path=config,
         merge=True if merge else None,
+        gguf=gguf.value if gguf else None,
         allow_download=allow_download,
     )
     start = _call(lambda: export_service.export_run(request, detach=detach), verbose)
@@ -1396,6 +1477,19 @@ def export(
             f"Merge check    {result.check.identical} of {result.check.prompts} answers identical "
             "before and after merging (greedy)"
         )
+        if result.check.top_token_agreement is not None:
+            out(
+                f"Drift          top token the same at {result.check.top_token_agreement:.1%} of "
+                f"{result.check.scored_tokens} answer tokens; largest log-probability change "
+                f"{result.check.max_logprob_change:.4f}"
+            )
+    if result.gguf is not None:
+        out(
+            f"GGUF file      {result.gguf.file} ({result.gguf.gguf_type}, "
+            f"{result.gguf.size_bytes / 1024**3:.2f} GB)"
+        )
+        out(f"Ollama         {result.gguf.ollama_command}")
+        out(f"               then: ollama run {result.gguf.ollama_name}")
     for note in result.notes:
         out(f"  ! {note}")
 
@@ -1627,6 +1721,15 @@ def _render_event(event: dict) -> None:
         typer.echo(f"{stamp}  train    {_train_line(event)}")
     elif kind == "log":
         typer.echo(f"{stamp}  {event.get('level', 'info'):<8} {event.get('message', '')}")
+    elif kind == "follow_up":
+        follow = event.get("follow_up") or {}
+        if follow.get("job_id"):
+            typer.echo(
+                f"{stamp}  next     {follow.get('type')} job {follow['job_id']} started; follow it "
+                f"with `fliptuned jobs follow {follow['job_id']}`"
+            )
+        else:
+            typer.echo(f"{stamp}  next     {follow.get('type')} not started: {follow.get('error')}")
 
 
 @jobs_app.command("follow")
@@ -1680,6 +1783,13 @@ def jobs_resume(
     allow_download: Annotated[
         bool, typer.Option("--allow-download", help="Download the model files if missing.")
     ] = False,
+    then_evaluate: Annotated[
+        bool,
+        typer.Option(
+            "--then-evaluate",
+            help="When training finishes, generate the evaluation answers too (its own job).",
+        ),
+    ] = False,
     detach: DetachOption = False,
     home: HomeOption = None,
     as_json: JsonOption = False,
@@ -1688,12 +1798,16 @@ def jobs_resume(
     """Continue an interrupted, failed or cancelled training run from its last checkpoint."""
     start = _call(
         lambda: training_service.resume_run(
-            training_service.ResumeRequest(home=home, run_id=run_id, allow_download=allow_download),
+            training_service.ResumeRequest(
+                home=home, run_id=run_id, allow_download=allow_download, then_evaluate=then_evaluate
+            ),
             detach=detach,
         ),
         verbose,
     )
-    _finish_training(start, home, detach=detach, as_json=as_json, verbose=verbose)
+    _finish_training(
+        start, home, detach=detach, as_json=as_json, verbose=verbose, then_evaluate=then_evaluate
+    )
 
 
 @jobs_app.command("selftest")

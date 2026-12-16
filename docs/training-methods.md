@@ -28,12 +28,28 @@ find.
   the adapter's updates larger (at rank 8 and alpha 16, a scale of 5.7 instead of 2), much like a
   higher learning rate, so validation loss falls faster; that alone doesn't mean better answers.
 
+## Training tweaks (Transformers + PEFT)
+
+Both are off by default and set under Advanced settings (`training.hf_peft.*`). Neither exists in
+mlx-lm, so on Apple Silicon they need Transformers + PEFT; the config check and preflight say so.
+
+- **NEFTune** (`training.hf_peft.neftune_noise_alpha`, e.g. `5`): adds small random noise to the
+  word embeddings during training only (Jain et al., 2023, "NEFTune: Noisy Embeddings Improve
+  Instruction Finetuning"; the paper used 5). It acts against overfitting a small dataset and can
+  make answers fuller. It may also make them longer, so compare with an evaluation. Chat, export and
+  evaluation never add noise. SFT and KTO only; it is hidden and refused with GRPO.
+- **LoRA+** (`training.hf_peft.loraplus_lr_ratio`, e.g. `16`): the adapter's B matrices learn this
+  many times faster than its A matrices (Hayou et al., 2024, "LoRA+: Efficient Low Rank Adaptation
+  of Large Models"; the authors suggest 16 as a starting point). It often reaches the same loss in
+  fewer updates. Because it raises the effective learning rate, lower `training.learning_rate` if
+  the loss jumps around.
+
 ## Methods (`method`)
 
 | Method | What it learns from | Needs |
 |---|---|---|
 | `sft` (default) | Your approved answers | Nothing extra |
-| `kto` | Approved answers (desirable) and answers you rejected in Review (undesirable) | A dataset built with `preference.kto_undesirable_from_rejected: true`; `training.batch_size` of 2 or more |
+| `kto` | Approved answers (desirable), and as undesirable: answers you rejected in Review and/or answers a fine-tuned model lost in blind review | A dataset built with `preference.kto_undesirable_from_rejected: true` and/or `preference.kto_undesirable_from_evaluations: [<evaluation IDs>]`; `training.batch_size` of 2 or more |
 | `grpo` | Several generated answers per question, scored by verifiable rewards | Time: it generates `grpo.num_generations` answers at every step, so use an NVIDIA GPU if you can |
 
 KTO and GRPO work best after a supervised run. Set **Start from** (`init_from_run`) to a finished
@@ -43,6 +59,20 @@ has no validation or early stopping.
 
 KTO never uses a rejected record that has a privacy finding. It also never uses one whose question
 is in the validation or test split, or one identical to an approved record.
+
+**Answers lost in blind review.** After you judge an evaluation, every pair where you preferred the
+base model's answer holds a fine-tuned answer that is worse than the base model's. List the
+evaluation in `preference.kto_undesirable_from_evaluations` (or tick it under "Several tasks and
+KTO" on the Dataset screen) and the next build writes those answers as undesirable examples, next
+to the approved answer for the same question (your own extra test questions are skipped: they have
+no approved answer). Those questions were test items, so the build
+**moves their groups to train**: they are never test material again, the new test set is smaller,
+and the new evaluation doesn't compare one to one with the old one (the build warns
+`judged_losses_in_train`). A loss is left out when its record is no longer approved, its question
+(or task instruction) changed, the answer equals the approved one, the record or the answer has a
+privacy finding (built-in patterns), it is a repeat, or it is too long; the manifest counts each
+reason under `preference`. Judgements are part of the dataset fingerprint, so judging more pairs
+and rebuilding gives a new dataset.
 
 ## Verifiable rewards (RLVR) for GRPO
 
@@ -83,7 +113,8 @@ Set a weight to 0 to switch a reward off.
 | KTO | yes (run on an NVIDIA T4) | no |
 | GRPO | yes (run on an NVIDIA T4) | no |
 | Start from a run | yes | no |
+| NEFTune, LoRA+ | yes (tiny model on CPU only) | no |
 | Task instructions and balancing | yes (run on an NVIDIA T4) | yes (balancing not run) |
 
-On Apple Silicon, choose Transformers + PEFT under Advanced settings to use KTO, GRPO, rsLoRA or
-Start from. It runs on the CPU there.
+On Apple Silicon, choose Transformers + PEFT under Advanced settings to use KTO, GRPO, rsLoRA,
+NEFTune, LoRA+ or Start from. It runs on the CPU there.

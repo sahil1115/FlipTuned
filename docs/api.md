@@ -30,7 +30,7 @@ uv run fliptuned serve --home ./.dev-home --no-browser --port 8765
 | Content | Every response has `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'`, `nosniff`, `no-referrer`, `no-store` |
 | Errors | `{"error": {"message", "hint", "details", "code"}}`. Validation errors list field locations only, never submitted values. Unexpected errors have no message |
 | Folders | Browsing, scanning and ingest sources must resolve (following links and junctions) inside an allowed folder (Settings) or `<app_home>/uploads`. `..`, UNC/network and device paths are refused. The app home can't be an allowed folder |
-| Uploads | Raw request body, `.csv/.xlsx/.md/.txt` only, at most `upload_max_mb` (default 50), saved under `<app_home>/uploads/<source_id>/`, never overwritten without `overwrite=true` |
+| Uploads | Raw request body, `.csv/.xlsx/.jsonl/.md/.txt` only, at most `upload_max_mb` (default 50), saved under `<app_home>/uploads/<source_id>/`, never overwritten without `overwrite=true` |
 | App home | Always the server's (`--home` / `FLIPTUNED_HOME`); a `home` field in a request body is ignored |
 | No docs pages | `/docs` and `/redoc` are off (they load CDN assets). The schema is at `/api/openapi.json`, behind the token |
 

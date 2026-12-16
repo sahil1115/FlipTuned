@@ -19,6 +19,7 @@ from fliptuned.config.models import (
 )
 from fliptuned.errors import ConfigError
 from fliptuned.ingestion.files import decode_bytes, detect_format, relative_posix, walk_files
+from fliptuned.ingestion.jsonl import as_table, chat_pair, read_jsonl
 from fliptuned.ingestion.tabular import TableRead, read_csv, read_xlsx
 from fliptuned.ingestion.textqa import parse_text_qa
 from fliptuned.privacy.scanner import SecretScanner
@@ -213,6 +214,8 @@ def _read_file(
             else read_xlsx(path, spec.sheet)
         )
         return _table_records(spec, fmt, table, rel, source_id, report)
+    if fmt is SourceFormat.JSONL:
+        return _jsonl_records(spec, path, rel, source_id, report)
     return _text_records(spec, fmt, path, rel, source_id, report)
 
 
@@ -244,20 +247,21 @@ def _table_records(
         ]
         if missing or optional_missing:
             where = f"sheet '{sheet}': " if sheet else ""
+            noun = "key" if fmt is SourceFormat.JSONL else "column"
             report.errors.append(
-                f"{where}column(s) {', '.join(repr(c) for c in missing + optional_missing)} not found "
-                f"(columns: {', '.join(repr(h) for h in headers if h)})"
+                f"{where}{noun}(s) {', '.join(repr(c) for c in missing + optional_missing)} "
+                f"not found ({noun}s: {', '.join(repr(h) for h in headers if h)})"
             )
     bad_sheets = {
         sheet
         for sheet, headers in table.headers.items()
         if columns.question not in headers or columns.answer not in headers
     }
-    method = (
-        ExtractionMethod.CSV_COLUMN_MAPPING
-        if fmt is SourceFormat.CSV
-        else ExtractionMethod.XLSX_COLUMN_MAPPING
-    )
+    method = {
+        SourceFormat.CSV: ExtractionMethod.CSV_COLUMN_MAPPING,
+        SourceFormat.XLSX: ExtractionMethod.XLSX_COLUMN_MAPPING,
+        SourceFormat.JSONL: ExtractionMethod.JSONL_KEY_MAPPING,
+    }[fmt]
     records = []
     for row in table.rows:
         report.rows_read += 1
@@ -280,8 +284,11 @@ def _table_records(
         if not table.valid_encoding:
             flags.append(QualityFlag.INVALID_UTF8)
         group_id, group_source = _group(spec, rel, values, columns)
-        locator = SourceLocator(sheet=row.sheet, row=row.row)
-        loc_key = f"sheet={row.sheet or ''};row={row.row}"
+        if fmt is SourceFormat.JSONL:
+            locator, loc_key = SourceLocator(line=row.row), f"line={row.row}"
+        else:
+            locator = SourceLocator(sheet=row.sheet, row=row.row)
+            loc_key = f"sheet={row.sheet or ''};row={row.row}"
         records.append(
             Record(
                 id=record_id("qa", source_id, rel, loc_key),
@@ -303,6 +310,51 @@ def _table_records(
                 quality_flags=flags,
             )
         )
+    report.records = len(records)
+    return records
+
+
+def _jsonl_records(
+    spec: SourceSpec, path: Path, rel: str, source_id: str, report: FileReport
+) -> list[Record]:
+    """Keyed lines go through the column mapping; without one, lines are chat objects."""
+    read = read_jsonl(path, spec.encoding)
+    unreadable = len(read.line_errors)  # lines that are not JSON objects
+    if spec.columns is not None:
+        report.errors.extend(read.error_messages())
+        records = _table_records(spec, SourceFormat.JSONL, as_table(read), rel, source_id, report)
+        report.rows_read += unreadable
+        return records
+    report.blank_rows_skipped = read.blank_lines
+    report.invalid_encoding = not read.valid_encoding
+    group_id, group_source = (
+        (f"file:{rel}", GroupSource.SOURCE_FILE) if spec.group_by_source_file else (None, None)
+    )
+    records = []
+    for line, obj in read.objects:
+        pair = chat_pair(obj)
+        if isinstance(pair, str):
+            read.add_error(line, pair)
+            continue
+        question, answer = pair
+        records.append(
+            Record(
+                id=record_id("qa", source_id, rel, f"line={line}"),
+                record_type=RecordType.QA_PAIR,
+                source_file=rel,
+                source_locator=SourceLocator(line=line),
+                question=question,
+                answer=answer,
+                status=spec.default_status,
+                extraction_method=ExtractionMethod.JSONL_MESSAGES,
+                content_hash=content_hash(question, answer),
+                group_id=group_id,
+                group_source=group_source,
+                quality_flags=[] if read.valid_encoding else [QualityFlag.INVALID_UTF8],
+            )
+        )
+    report.errors.extend(read.error_messages())
+    report.rows_read = len(read.objects) + unreadable
     report.records = len(records)
     return records
 

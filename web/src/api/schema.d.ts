@@ -101,7 +101,7 @@ export interface paths {
         put?: never;
         /**
          * Upload
-         * @description Upload one file as the raw request body (.csv, .xlsx, .md or .txt).
+         * @description Upload one file as the raw request body (.csv, .xlsx, .jsonl, .md or .txt).
          */
         post: operations["upload_api_sources__source__uploads_post"];
         delete?: never;
@@ -847,6 +847,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List All Evaluations */
+        get: operations["list_all_evaluations_api_evaluations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/evaluations/{evaluation_id}": {
         parameters: {
             query?: never;
@@ -1334,6 +1351,16 @@ export interface components {
              * @description Character where the answers first differ.
              */
             first_difference: number | null;
+            /**
+             * Top Token Agreement
+             * @description Share of the adapter's answer tokens where the merged model's top choice is the same (teacher-forced).
+             */
+            top_token_agreement?: number | null;
+            /**
+             * Max Logprob Change
+             * @description Largest change in an answer token's log-probability.
+             */
+            max_logprob_change?: number | null;
         };
         /**
          * CheckStatus
@@ -1723,6 +1750,11 @@ export interface components {
             total: number;
             /** Judged */
             judged: number;
+            /**
+             * Base Wins
+             * @description Judged pairs where the base model's answer was better (usable for KTO).
+             */
+            base_wins: number;
         };
         /** EvaluationStart */
         EvaluationStart: {
@@ -1734,6 +1766,33 @@ export interface components {
             eval_dir: string;
             job: components["schemas"]["JobInfo"];
         };
+        /**
+         * EvidenceHint
+         * @description How much more evidence a clear verdict would likely need, if the trend so far holds.
+         */
+        EvidenceHint: {
+            /**
+             * Win Rate
+             * @description Estimated fine-tuned share of pairs with a winner: (wins + 1) / (decided + 2).
+             */
+            win_rate: number;
+            /** Decided Pairs Now */
+            decided_pairs_now: number;
+            /**
+             * Decided Pairs Needed
+             * @description Pairs with a winner for an 80% chance of a clear sign test at that rate (and the minimum the verdict asks for). None: more than 1000.
+             */
+            decided_pairs_needed: number | null;
+            /** Test Items Now */
+            test_items_now: number;
+            /**
+             * Test Items Needed
+             * @description Test items that would give that many pairs with a winner at the tie rate so far.
+             */
+            test_items_needed: number | null;
+            /** Message */
+            message: string;
+        };
         /** ExportBody */
         ExportBody: {
             /**
@@ -1742,6 +1801,8 @@ export interface components {
              * @default false
              */
             merge: boolean;
+            /** @description Also write a GGUF file with an Ollama Modelfile (implies merge). */
+            gguf?: components["schemas"]["GgufChoice"] | null;
             /**
              * Allow Download
              * @default false
@@ -1762,6 +1823,15 @@ export interface components {
             path: string;
             /** Created At */
             created_at: string;
+            /**
+             * Gguf Type
+             * @description GGUF type asked for: none, f16 or q8_0.
+             * @default none
+             */
+            gguf_type: string;
+            gguf?: components["schemas"]["GgufExport"] | null;
+            /** @description The before/after merge check (merged exports). */
+            check?: components["schemas"]["MergeCheckSummary"] | null;
         };
         /** ExportResult */
         ExportResult: {
@@ -1783,6 +1853,7 @@ export interface components {
             /** Merged Precision */
             merged_precision?: string | null;
             check?: components["schemas"]["MergeCheck"] | null;
+            gguf?: components["schemas"]["GgufExport"] | null;
             /** Notes */
             notes?: string[];
         };
@@ -1798,6 +1869,40 @@ export interface components {
             result: components["schemas"]["ExportResult"] | null;
             /** @description The merge job, when a merge was asked for. */
             job: components["schemas"]["JobInfo"] | null;
+        };
+        /**
+         * GgufChoice
+         * @description GGUF weight types FlipTuned can write (pure Python, no llama.cpp tools needed).
+         * @enum {string}
+         */
+        GgufChoice: "f16" | "q8_0";
+        /** GgufExport */
+        GgufExport: {
+            /**
+             * File
+             * @description The GGUF file.
+             */
+            file: string;
+            /** Gguf Type */
+            gguf_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Modelfile
+             * @description The Ollama Modelfile next to it.
+             */
+            modelfile: string;
+            /** Ollama Name */
+            ollama_name: string;
+            /**
+             * Ollama Command
+             * @description Command that adds the model to Ollama.
+             */
+            ollama_command: string;
+            /** Has Template */
+            has_template: boolean;
+            /** Has System */
+            has_system: boolean;
         };
         /** GpuInfo */
         GpuInfo: {
@@ -1871,6 +1976,16 @@ export interface components {
              * @default 1
              */
             cpu_max_params_b: number;
+            /**
+             * Neftune Noise Alpha
+             * @description NEFTune: add random noise to the word embeddings while training (the paper used 5). Can make answers to small instruction datasets fuller and more natural; check with an evaluation. Empty turns it off. SFT and KTO only; not on MLX.
+             */
+            neftune_noise_alpha?: number | null;
+            /**
+             * Loraplus Lr Ratio
+             * @description LoRA+: the adapter's B matrices learn this many times faster than its A matrices (the paper suggests 16). Often reaches the same loss in fewer steps; lower the learning rate if training gets unstable. Empty turns it off. Not on MLX.
+             */
+            loraplus_lr_ratio?: number | null;
         };
         /** ImportProblem */
         ImportProblem: {
@@ -1996,6 +2111,32 @@ export interface components {
             total: number;
             /** Judged */
             judged: number;
+        };
+        /**
+         * JudgingConsistency
+         * @description Pairs judged twice (the second time with A and B swapped, unannounced).
+         */
+        JudgingConsistency: {
+            /**
+             * Repeats
+             * @description Pairs shown twice.
+             */
+            repeats: number;
+            /**
+             * Compared
+             * @description Repeats where both judgements are in.
+             */
+            compared: number;
+            /**
+             * Agreed
+             * @description Of those, how many named the same winner (or tie) twice.
+             */
+            agreed: number;
+            /**
+             * Message
+             * @description Plain-language summary once a repeat is compared.
+             */
+            message: string | null;
         };
         /** LengthStats */
         LengthStats: {
@@ -2168,6 +2309,35 @@ export interface components {
             max_new_tokens: number;
             /** Items */
             items: components["schemas"]["CheckItem"][];
+            /**
+             * Scored Tokens
+             * @description Answer tokens scored by both models (0: backend can't score).
+             * @default 0
+             */
+            scored_tokens: number;
+            /**
+             * Top Token Agreement
+             * @description Over all scored tokens; 1.0 means no greedy choice changed.
+             */
+            top_token_agreement?: number | null;
+            /**
+             * Mean Logprob Change
+             * @description Mean absolute change in an answer token's log-probability.
+             */
+            mean_logprob_change?: number | null;
+            /** Max Logprob Change */
+            max_logprob_change?: number | null;
+        };
+        /** MergeCheckSummary */
+        MergeCheckSummary: {
+            /** Prompts */
+            prompts: number;
+            /** Identical */
+            identical: number;
+            /** Top Token Agreement */
+            top_token_agreement?: number | null;
+            /** Max Logprob Change */
+            max_logprob_change?: number | null;
         };
         /** MessageBody */
         MessageBody: {
@@ -2387,6 +2557,12 @@ export interface components {
             };
             /** Duplicates */
             duplicates: number;
+            /**
+             * Near Duplicates
+             * @description Pairs of reworded questions, listed in near_duplicates.json (builder 3+).
+             * @default 0
+             */
+            near_duplicates: number;
             /** Warnings */
             warnings: components["schemas"]["BuildWarning"][];
         };
@@ -2449,6 +2625,12 @@ export interface components {
              * @default false
              */
             allow_download: boolean;
+            /**
+             * Then Evaluate
+             * @description Start generating the evaluation answers when training ends.
+             * @default false
+             */
+            then_evaluate: boolean;
         };
         /** RetrainBody */
         RetrainBody: {
@@ -2505,7 +2687,7 @@ export interface components {
             duplicate_cluster?: string | null;
             /**
              * Only Duplicates
-             * @description Only records whose question appears more than once.
+             * @description Only records whose question appears more than once, exactly or reworded.
              * @default false
              */
             only_duplicates: boolean;
@@ -2547,6 +2729,11 @@ export interface components {
             privacy_findings: string[];
             /** Duplicate Cluster */
             duplicate_cluster: string | null;
+            /**
+             * Duplicate Kind
+             * @description 'exact': the same question; 'near': reworded copies (similar wording).
+             */
+            duplicate_kind?: ("exact" | "near") | null;
             /** Source File */
             source_file: string;
             /** Location */
@@ -2587,9 +2774,9 @@ export interface components {
             question: string;
             /**
              * Reference
-             * @description The approved answer from the dataset.
+             * @description The approved answer from the dataset; None for your own extra questions.
              */
-            reference: string;
+            reference: string | null;
             /** Answer A */
             answer_a: string;
             /** Answer B */
@@ -2885,7 +3072,7 @@ export interface components {
             tabular: components["schemas"]["TabularFile"][];
             /**
              * Text Files
-             * @description Markdown and TXT files (paths relative to root).
+             * @description Files read without a column mapping (paths relative to root): Markdown, TXT, and JSONL files whose first line is a chat object.
              */
             text_files?: string[];
             /** Unreadable Files */
@@ -2910,8 +3097,19 @@ export interface components {
              * @default standard
              */
             evidence_level: string;
+            /**
+             * Base Prompt
+             * @description System prompt of the base model's answers: the training one (the standard comparison) or your own (fine-tuning vs prompting).
+             * @default training
+             * @enum {string}
+             */
+            base_prompt: "training" | "custom";
             /** Reasons */
             reasons: string[];
+            /** @description Pairs you judged twice (A and B swapped, unannounced) and how many agreed. */
+            consistency?: components["schemas"]["JudgingConsistency"] | null;
+            /** @description How many more reviewed pairs a clear verdict would likely need, if any. */
+            evidence_hint?: components["schemas"]["EvidenceHint"] | null;
             /** Criteria */
             criteria: components["schemas"]["Criterion"][];
             /** Test Items */
@@ -3167,6 +3365,12 @@ export interface components {
              * @default false
              */
             allow_download: boolean;
+            /**
+             * Then Evaluate
+             * @description Start generating the evaluation answers when training ends.
+             * @default false
+             */
+            then_evaluate: boolean;
         };
         /** TrainStart */
         TrainStart: {
@@ -4928,6 +5132,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_all_evaluations_api_evaluations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationInfo"][];
                 };
             };
         };

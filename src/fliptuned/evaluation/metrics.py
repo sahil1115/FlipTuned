@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from fliptuned.evaluation.blinding import Outcome
+from fliptuned.evaluation.blinding import Outcome, repeated_item
 from fliptuned.evaluation.verdict import CategoryResult
 
 SIDES = ("base", "tuned")
@@ -59,6 +59,43 @@ class PriorExposure(BaseModel):
     note: str | None
 
 
+class JudgingConsistency(BaseModel):
+    """Pairs judged twice (the second time with A and B swapped, unannounced)."""
+
+    repeats: int = Field(description="Pairs shown twice.")
+    compared: int = Field(description="Repeats where both judgements are in.")
+    agreed: int = Field(description="Of those, how many named the same winner (or tie) twice.")
+    message: str | None = Field(description="Plain-language summary once a repeat is compared.")
+
+
+def judging_consistency(
+    repeat_ids: list[str], outcomes: dict[str, Outcome]
+) -> JudgingConsistency | None:
+    """Compare each repeat's unblinded outcome with its original's. ``None`` without repeats."""
+    if not repeat_ids:
+        return None
+    pairs = [
+        (outcomes[original], outcomes[rid])
+        for rid in repeat_ids
+        if (original := repeated_item(rid)) in outcomes and rid in outcomes
+    ]
+    agreed = sum(first == second for first, second in pairs)
+    message = None
+    if pairs:
+        message = (
+            f"You judged {len(pairs)} pair(s) twice without being told, with A and B swapped the "
+            f"second time: {agreed} of {len(pairs)} got the same result."
+        )
+        if agreed < len(pairs):
+            message += (
+                " A changed result usually means a close pair or a hard call; only your first "
+                "judgement counts for the verdict."
+            )
+    return JudgingConsistency(
+        repeats=len(repeat_ids), compared=len(pairs), agreed=agreed, message=message
+    )
+
+
 class EvaluationMetrics(BaseModel):
     evaluation_id: str
     run_id: str
@@ -78,6 +115,9 @@ class EvaluationMetrics(BaseModel):
     generation: dict[str, GenerationStats]
     prior_exposure: PriorExposure
     limited_to: int | None = Field(description="Only the first N test items were evaluated.")
+    consistency: JudgingConsistency | None = Field(
+        default=None, description="Pairs you judged twice, A and B swapped; None without repeats."
+    )
 
 
 def _rate(passed: int, total: int) -> float:

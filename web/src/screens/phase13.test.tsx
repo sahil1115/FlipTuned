@@ -53,6 +53,7 @@ const SCORE = {
   run_id: "run_1",
   verdict: "inconclusive" as const,
   evidence_level: "standard",
+  base_prompt: "training" as const,
   reasons: ["Fewer than 50 test items (2)."],
   criteria: [
     {
@@ -181,6 +182,35 @@ describe("Verdict", () => {
     expect(screen.getByText("2", { selector: "dd" })).toBeInTheDocument(); // test-set size
     expect(screen.getByText("Evidence level: standard")).toBeInTheDocument();
     expect(screen.queryByText(/weaker evidence/)).toBeNull();
+    expect(screen.queryByLabelText("More evidence")).toBeNull();
+  });
+
+  it("says how much more evidence a clear verdict would need", () => {
+    const evidence_hint = {
+      win_rate: 0.75,
+      decided_pairs_now: 2,
+      decided_pairs_needed: 20,
+      test_items_now: 2,
+      test_items_needed: 50,
+      message: "So far the fine-tuned model won 1 of 1 pairs with a winner.",
+    };
+    wrap(<Verdict result={{ ...SCORE, evidence_hint }} />);
+    expect(screen.getByLabelText("More evidence")).toHaveTextContent(
+      "More evidence: So far the fine-tuned model won 1 of 1 pairs with a winner. A bigger test share",
+    );
+  });
+
+  it("says how consistent your judging was on the repeated pairs", () => {
+    const consistency = { repeats: 2, compared: 2, agreed: 1, message: "You judged 2 pair(s) twice without being told." };
+    wrap(<Verdict result={{ ...SCORE, consistency }} />);
+    expect(screen.getByLabelText("Judging consistency")).toHaveTextContent(
+      "Judging consistency: You judged 2 pair(s) twice without being told.",
+    );
+  });
+
+  it("says when the base model had your own system prompt", () => {
+    wrap(<Verdict result={{ ...SCORE, base_prompt: "custom" as const }} />);
+    expect(screen.getByText(/Compared with the base model given your own system prompt/)).toBeInTheDocument();
   });
 
   it("labels a small-dataset verdict as weaker evidence", () => {
@@ -206,6 +236,51 @@ describe("Evaluation start", () => {
     await userEvent.selectOptions(await screen.findByLabelText("Evidence level"), "small_dataset");
     await userEvent.click(screen.getByRole("button", { name: "Start an evaluation" }));
     await waitFor(() => expect(started).toMatchObject({ config: { evidence_level: "small_dataset" } }));
+    expect((started as { config: Record<string, unknown> }).config).not.toHaveProperty("extra_questions");
+  });
+
+  it("compares with the base model given your own system prompt", async () => {
+    window.location.hash = "#/evaluation?run=run_1";
+    let started: unknown = null;
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/runs/run_1/evaluations": [],
+      "POST /api/runs/run_1/evaluations": (_u: URL, body: string) => {
+        started = JSON.parse(body);
+        return { body: { evaluation_id: "ev_2", run_id: "run_1", job: { id: "job_2" } } };
+      },
+    });
+    wrap(<Evaluation />);
+    await userEvent.click(await screen.findByLabelText(/Compare with the base model given a system prompt I write/));
+    const start = screen.getByRole("button", { name: "Start an evaluation" });
+    expect(screen.getByText("Write the system prompt, or untick the box.")).toBeInTheDocument();
+    expect(start).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("System prompt for the base model"), " Use type hints. ");
+    await userEvent.click(start);
+    await waitFor(() => expect(started).toMatchObject({ config: { base_system_prompt: "Use type hints." } }));
+  });
+
+  it("sends your own test questions, split at --- lines", async () => {
+    window.location.hash = "#/evaluation?run=run_1";
+    let started: unknown = null;
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/runs/run_1/evaluations": [],
+      "POST /api/runs/run_1/evaluations": (_u: URL, body: string) => {
+        started = JSON.parse(body);
+        return { body: { evaluation_id: "ev_2", run_id: "run_1", job: { id: "job_2" } } };
+      },
+    });
+    wrap(<Evaluation />);
+    const box = await screen.findByLabelText("Your own test questions (optional)");
+    await userEvent.type(box, "How do I name flags?{enter}{enter}With blank lines.{enter}---{enter}Second one?");
+    expect(screen.getByLabelText("Your own test questions (optional: 2)")).toBe(box);
+    await userEvent.click(screen.getByRole("button", { name: "Start an evaluation" }));
+    await waitFor(() =>
+      expect(started).toMatchObject({
+        config: { extra_questions: ["How do I name flags?\n\nWith blank lines.", "Second one?"] },
+      }),
+    );
   });
 });
 
@@ -504,6 +579,66 @@ describe("Runs", () => {
     await userEvent.type(screen.getByLabelText("Run ID"), "1");
     await userEvent.click(confirm);
     await waitFor(() => expect(deleted).toEqual([{ confirm: "run_1" }]));
+  });
+});
+
+describe("Runs export for Ollama", () => {
+  it("sends the chosen GGUF type and shows the Ollama command with a working copy button", async () => {
+    window.location.hash = "#/runs?run=run_1";
+    const posted: unknown[] = [];
+    const command = 'ollama create fliptuned-demo -f "/h/runs/run_1/exports/ex_1/gguf/Modelfile"';
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mockServer({
+      "GET /api/history": [RUN],
+      "GET /api/runs/run_1/artifacts": { run_id: "run_1", run_dir: "/h/runs/run_1", artifacts: [], external_exports: [] },
+      "GET /api/exports": [
+        {
+          id: "ex_1",
+          run_id: "run_1",
+          kind: "merged",
+          status: "succeeded",
+          path: "/h/runs/run_1/exports/ex_1",
+          created_at: "2026-12-15T10:00:00Z",
+          gguf_type: "q8_0",
+          check: { prompts: 5, identical: 4, top_token_agreement: 0.9875, max_logprob_change: 0.0123 },
+          gguf: {
+            file: "/h/runs/run_1/exports/ex_1/gguf/fliptuned-demo-q8_0.gguf",
+            gguf_type: "q8_0",
+            size_bytes: 536870912,
+            modelfile: "/h/runs/run_1/exports/ex_1/gguf/Modelfile",
+            ollama_name: "fliptuned-demo",
+            ollama_command: command,
+            has_template: true,
+            has_system: false,
+          },
+        },
+      ],
+      "POST /api/runs/run_1/exports": (_u: URL, body: string) => {
+        posted.push(JSON.parse(body));
+        return { body: { export_id: "ex_2", path: "/h/x", merge: true, result: null, job: null } };
+      },
+    });
+    wrap(<Runs />);
+    const steps = await screen.findByLabelText("Use it in Ollama");
+    expect(within(steps).getByText(command)).toBeInTheDocument();
+    expect(within(steps).getByText(/0\.50 GB/)).toBeInTheDocument();
+    expect(within(steps).getByText("The Modelfile has no system prompt; send it with each request.")).toBeInTheDocument();
+    expect(screen.getByText("merged + GGUF (q8_0)")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Merge check: 4 of 5 answers identical to base + adapter. Top token unchanged at 98.8% of answer tokens; largest log-probability change 0.0123.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(within(steps).getByRole("button", { name: "Copy the command" }));
+    expect(writeText).toHaveBeenCalledWith(command);
+    expect(await within(steps).findByText("Copied")).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText("GGUF weights"), "q8_0");
+    await userEvent.click(screen.getByRole("button", { name: "Export for Ollama" }));
+    await waitFor(() => expect(posted).toEqual([{ merge: true, gguf: "q8_0", allow_download: false }]));
+    await userEvent.click(screen.getByRole("button", { name: "Export the adapter" }));
+    await waitFor(() => expect(posted[1]).toEqual({ merge: false, gguf: null, allow_download: false }));
   });
 });
 

@@ -72,13 +72,16 @@ sidebar folds into **Menu** at the top.
 
 1. **Allowed folders.** Add the folder that holds your Q&A files (its full path). FlipTuned reads
    data only from allowed folders and from files you upload. The app home itself can't be added.
-2. **Browse** to a folder and press **Scan this folder**. Or **upload** CSV, XLSX, Markdown or TXT
+2. **Browse** to a folder and press **Scan this folder**. Or **upload** CSV, XLSX, JSONL, Markdown or TXT
    files: they're copied into the app home and scanned.
 3. The **scan** shows:
    - file counts by type;
    - files FlipTuned won't read;
    - encoding problems;
-   - for every CSV file or XLSX sheet, a column mapping filled in with FlipTuned's suggestion.
+   - for every CSV file, XLSX sheet or JSONL file with its own keys, a column mapping filled in
+     with FlipTuned's suggestion (for JSONL, the keys of the first line are the columns);
+   - files read without a mapping: Markdown and TXT with `Q:` / `A:`, and JSONL chat files (a
+     `messages` list with one user and one assistant message per line).
 
    Question and answer are required. Every other field is optional, with an explanation under it.
 4. **Ingest.** The progress bar follows the job. You can leave the page; the latest ingest is shown
@@ -87,8 +90,11 @@ sidebar folds into **Menu** at the top.
 
 ## Review
 
-- **Filter** by status, data source, flag (for example `exact_duplicate`), category, or duplicate
-  clusters.
+- **Filter** by status, data source, flag (for example `exact_duplicate`), category, or duplicates:
+  the same question, or a reworded copy (worded almost the same, or one template with a word
+  changed). A record in a cluster says which kind it is; **Show only this cluster** lists just
+  its members, **Show all again** goes back. Reject copies that add nothing; the dataset build
+  keeps the rest in one split either way.
 - **Read a record:** select it to see its question and answer. Code blocks are shown exactly as
   stored, with their language.
 - **Privacy findings** show only the type and length of what was found, never the value.
@@ -123,13 +129,16 @@ sidebar folds into **Menu** at the top.
 
 - **Several tasks and KTO** (optional, collapsed): task instructions, one per line as
   `category: instruction`, put before the questions of that category; and "Also write rejected
-  answers as undesirable examples (for KTO training)". Neither is sent unless you use it, so a plain
+  answers as undesirable examples (for KTO training)". Evaluations you have judged with at least
+  one loss are listed below it: tick one to use the fine-tuned answers that lost as undesirable
+  examples too (their questions move to train). None of these is sent unless you use it, so a plain
   build keeps its dataset ID.
 
 After the build:
 - **Warnings:** for example a small test set, one group dominating a split, the same question
   with different approved answers, or a category with no test examples.
-- **Statistics:** records considered and included, duplicates removed, the largest group, and per
+- **Statistics:** records considered and included, duplicates removed, reworded-copy pairs (kept
+  in one group; `near_duplicates.json` lists them), the largest group, and per
   split the target vs actual share, examples, groups and token-length percentiles.
 - **Exclusions,** with their reasons.
 - **Check files** verifies the dataset on disk.
@@ -188,6 +197,10 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
 - If another job is using the model (training, evaluation, chat or merge), a notice at the top
   names it, links to it when it's a training run, and **Start training** stays disabled until it
   finishes. One model job runs at a time.
+- **When training finishes, generate the evaluation answers too:** tick it before you start, and
+  the evaluation job (base and fine-tuned answers to the test set and the regression prompts)
+  starts by itself once training succeeds, so blind review is ready when you come back. It doesn't
+  start if training fails or is cancelled; Measure it shows the evaluation as usual.
 
 ## Run monitor
 
@@ -221,17 +234,24 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   prompt and greedy decoding. It runs as a background job under the model lock. "Only the first N
   test items" makes a quick check. **Evidence level:** Standard (50 test items, 20 decisive
   reviews) or Small dataset (20 and 10, for 100–250 pairs; weaker evidence). Fewer items than the
-  level needs give "inconclusive".
+  level needs give "inconclusive". **Your own test questions** (optional): questions you write,
+  separated by a line holding only `---`. Both models answer them and they count toward the
+  verdict; a question already in your dataset is refused, with its number. **Compare with the base
+  model given a system prompt I write:** the base model answers with your prompt, the fine-tuned
+  model with its training prompt, so the verdict says whether fine-tuning beat prompting.
 - **Blind review:** one pair at a time: the question, the approved answer (folded away), Answer A
   and Answer B, in random order. Press **1** (A is better), **2** (B is better) or **3** (tie), or use
   the buttons; "Previous pair" and "Next pair" let you revisit one. Judgements are saved as you go,
-  so you can stop and come back. The page is never told which model wrote A or B.
+  so you can stop and come back. The page is never told which model wrote A or B. The last few
+  pairs repeat earlier ones with A and B swapped, unmarked: the results say how consistently you
+  judged them, and only your first judgement counts.
 - **Or review in a spreadsheet:** fill in the evaluation's `review_sheet.csv` and upload it; it's
   scored the same way.
 - **Results:** the verdict (accepted, rejected or inconclusive), its evidence level and why, every criterion with its
   value, the threshold and whether it was met, wins/losses/ties, the sign test, the automatic-check
   and general-coding pass rates for both models, regressions, results by category, the test-set
-  size, any note that test results influenced earlier data changes, and the limitations.
+  size, a "More evidence" line when only the amount of evidence stands in the way (how many pairs
+  with a winner, and test items, would likely give a clear result), any note that test results influenced earlier data changes, and the limitations.
 - **Per task:** `report.md` adds a table of each task's automatic-check pass rates and word overlap
   when the test set has more than one category.
 
@@ -264,8 +284,10 @@ Tiny test-only models appear only with developer mode on (`dev_mode` in the sett
   differs in their effective configs (with a note if they used different datasets).
 - Open a run for its **artifacts** (the run folder's files with sizes; text files such as
   `metadata.json`, `report.md` and `review_sheet.csv` can be downloaded), links to its monitor,
-  evaluation and chat, **Retrain on your latest data** (below), **export** (the adapter, or a merged standalone model as a job with a 5-prompt
-  check), **archive** (hides the run and keeps everything; **Restore** brings it back) and
+  evaluation and chat, **Retrain on your latest data** (below), **export** (the adapter, a merged standalone model as a job with a 5-prompt
+  check, or **Export for Ollama**: the merged model as one GGUF file, 16-bit or 8-bit, with an Ollama
+  Modelfile; the finished export shows the `ollama create` command with a **Copy the command**
+  button, then `ollama run`), **archive** (hides the run and keeps everything; **Restore** brings it back) and
   **Delete permanently**, which asks you to type the run ID and removes the run's adapter,
   checkpoints, evaluations with their judgements, exports in the run folder and job logs.
 - **Retrain on your latest data:** what changed since the run was trained (approved answers then and

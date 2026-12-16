@@ -119,10 +119,13 @@ class MlxBackend(TrainingBackend):
         model_dir: Path,
         adapter_path: Path,
         out_dir: Path,
+        *,
+        dequantize: bool = False,
     ) -> MergeResult:
         """``mlx_lm fuse`` (mlx-lm 0.32.2 ``fuse.py``): loads the model with the adapter, fuses
-        every LoRA layer and saves model, config and tokenizer. A 4-bit base stays 4-bit (no
-        ``--dequantize``). Output goes to ``out_dir/../mlx_fuse.log``."""
+        every LoRA layer and saves model, config and tokenizer. A 4-bit base stays 4-bit unless
+        ``dequantize`` (``--dequantize``: fused unquantized, quantization removed from the
+        config). Output goes to ``out_dir/../mlx_fuse.log``."""
         log_path = out_dir.parent / "mlx_fuse.log"
         argv = [
             sys.executable,
@@ -135,6 +138,7 @@ class MlxBackend(TrainingBackend):
             str(adapter_path),
             "--save-path",
             str(out_dir),
+            *(["--dequantize"] if dequantize else []),
         ]
         with open(log_path, "w", encoding="utf-8") as log:
             done = subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=False)
@@ -146,7 +150,11 @@ class MlxBackend(TrainingBackend):
         return MergeResult(
             path=str(out_dir),
             precision=selection.precision,
-            notes=["Merged with mlx_lm fuse; a 4-bit base stays 4-bit."],
+            notes=[
+                "Merged with mlx_lm fuse --dequantize: unquantized, for GGUF."
+                if dequantize
+                else "Merged with mlx_lm fuse; a 4-bit base stays 4-bit."
+            ],
         )
 
     def _responses(self, loaded: LoadedModel, messages: Messages, config: GenerationConfig):

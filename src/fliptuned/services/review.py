@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from fliptuned.config.app_home import AppPaths, resolve_app_home
 from fliptuned.config.models import RecordStatus
 from fliptuned.dataset.grouping import question_key
+from fliptuned.dataset.near_duplicates import clusters, near_pairs
 from fliptuned.errors import ConfigError, FlipTunedError, NotAvailableError
 from fliptuned.ingestion.pipeline import STATUS_WORDS
 from fliptuned.privacy.scanner import redact_text
@@ -179,7 +180,8 @@ class ReviewFilter(BaseModel):
     category: str | None = None
     duplicate_cluster: str | None = None
     only_duplicates: bool = Field(
-        default=False, description="Only records whose question appears more than once."
+        default=False,
+        description="Only records whose question appears more than once, exactly or reworded.",
     )
     include_source_blocks: bool = Field(
         default=False, description="Also list source blocks (they never train)."
@@ -202,6 +204,10 @@ class ReviewItem(BaseModel):
     quality_flags: list[str]
     privacy_findings: list[str] = Field(description="Finding types; values are never included.")
     duplicate_cluster: str | None
+    duplicate_kind: Literal["exact", "near"] | None = Field(
+        default=None,
+        description="'exact': the same question; 'near': reworded copies (similar wording).",
+    )
     source_file: str
     location: str
     question: str | None = Field(description="Privacy findings redacted.")
@@ -234,14 +240,27 @@ def location_label(loc: SourceLocator) -> str:
     return ", ".join(parts) or "file"
 
 
-def _duplicate_clusters(reviewed: list[ReviewedRecord]) -> dict[tuple[str, str], str]:
-    keys = {
-        (r.source_id, r.record.id): question_key(r.record)
-        for r in reviewed
-        if r.record.record_type is RecordType.QA_PAIR
-    }
-    sizes = Counter(keys.values())
-    return {ref: f"dup_{k[:12]}" for ref, k in keys.items() if sizes[k] > 1}
+def _duplicate_clusters(
+    reviewed: list[ReviewedRecord],
+) -> dict[tuple[str, str], tuple[str, Literal["exact", "near"]]]:
+    """Cluster label and kind for every Q&A record whose question appears more than once,
+    exactly or as a reworded copy (``dataset/near_duplicates.py``, default threshold)."""
+    qa = [r for r in reviewed if r.record.record_type is RecordType.QA_PAIR]
+    exact = [question_key(r.record) for r in qa]
+    labels = clusters(len(qa), near_pairs([r.record.question or "" for r in qa]))
+    members: dict[int, list[int]] = {}
+    for i, label in enumerate(labels):
+        members.setdefault(label, []).append(i)
+    result: dict[tuple[str, str], tuple[str, Literal["exact", "near"]]] = {}
+    for indexes in members.values():
+        if len(indexes) < 2:
+            continue
+        distinct = {exact[i] for i in indexes}
+        kind: Literal["exact", "near"] = "near" if len(distinct) > 1 else "exact"
+        name = f"dup_{min(distinct)[:12]}"
+        for i in indexes:
+            result[(qa[i].source_id, qa[i].record.id)] = (name, kind)
+    return result
 
 
 def _matches(item: ReviewItem, f: ReviewFilter) -> bool:
@@ -261,8 +280,11 @@ def _matches(item: ReviewItem, f: ReviewFilter) -> bool:
     return not (f.only_duplicates and item.duplicate_cluster is None)
 
 
-def _to_item(r: ReviewedRecord, clusters: dict[tuple[str, str], str]) -> ReviewItem:
+def _to_item(
+    r: ReviewedRecord, dup: dict[tuple[str, str], tuple[str, Literal["exact", "near"]]]
+) -> ReviewItem:
     rec = r.record
+    cluster, kind = dup.get((r.source_id, rec.id), (None, None))
     return ReviewItem(
         source_id=r.source_id,
         record_id=rec.id,
@@ -278,7 +300,8 @@ def _to_item(r: ReviewedRecord, clusters: dict[tuple[str, str], str]) -> ReviewI
         tags=rec.tags,
         quality_flags=[f.value for f in rec.quality_flags],
         privacy_findings=[f.type for f in rec.privacy_flags],
-        duplicate_cluster=clusters.get((r.source_id, rec.id)),
+        duplicate_cluster=cluster,
+        duplicate_kind=kind,
         source_file=rec.source_file,
         location=location_label(rec.source_locator),
         question=redact_text(rec.question, rec.privacy_flags, "question"),
@@ -291,8 +314,8 @@ def _filtered(paths: AppPaths, f: ReviewFilter) -> list[ReviewItem]:
     with connect(paths.db) as conn:
         ids = resolve_source_ids(conn, paths, f.sources)
         reviewed = load_reviewed(conn, paths, ids)
-    clusters = _duplicate_clusters(reviewed)
-    items = (_to_item(r, clusters) for r in reviewed)
+    dup = _duplicate_clusters(reviewed)
+    items = (_to_item(r, dup) for r in reviewed)
     return [i for i in items if _matches(i, f)]
 
 

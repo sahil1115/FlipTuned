@@ -40,7 +40,9 @@ from pydantic import BaseModel, Field
 from fliptuned.config.app_home import AppPaths
 from fliptuned.config.loader import load_config
 from fliptuned.config.models import Backend, Device, EvaluateConfig, Precision
+from fliptuned.dataset.builder import JudgedLoss
 from fliptuned.dataset.manifest import PARTITION_FILES, DatasetManifest, IndexRow
+from fliptuned.dataset.near_duplicates import DEFAULT_THRESHOLD, near_pairs
 from fliptuned.diagnostics.backend_select import BackendSelection, EnvironmentProbe
 from fliptuned.errors import ConfigError, FlipTunedError, NotAvailableError
 from fliptuned.evaluation.blinding import (
@@ -48,6 +50,10 @@ from fliptuned.evaluation.blinding import (
     Outcome,
     draw_a_model,
     parse_judgement,
+    pick_repeats,
+    repeat_id,
+    repeated_item,
+    swapped,
     unblind,
 )
 from fliptuned.evaluation.checks import (
@@ -59,17 +65,25 @@ from fliptuned.evaluation.checks import (
 from fliptuned.evaluation.metrics import (
     EvaluationMetrics,
     GenerationStats,
+    JudgingConsistency,
     PriorExposure,
     category_results,
     check_summary,
     generation_stats,
+    judging_consistency,
     per_category_checks,
     regressions,
 )
 from fliptuned.evaluation.regression import load_regression_set
 from fliptuned.evaluation.report import render_report
 from fliptuned.evaluation.similarity import mean_overlap
-from fliptuned.evaluation.verdict import CategoryResult, Criterion, VerdictInputs, decide
+from fliptuned.evaluation.verdict import (
+    CategoryResult,
+    Criterion,
+    EvidenceHint,
+    VerdictInputs,
+    decide,
+)
 from fliptuned.inference.prompting import chat_messages
 from fliptuned.jobs.state import JobType
 from fliptuned.jobs.worker import JobCancelled, JobContext
@@ -114,6 +128,8 @@ SHEET_COLUMNS = [
     "judgement",
 ]
 _SHEET_REQUIRED = ("evaluation_id", "item_id", "judgement")
+EXTRA_CATEGORY = "extra"  # the user's own test questions (EvaluateConfig.extra_questions)
+_MAX_EXTRA_PROBLEMS = 10
 _MAX_PROBLEMS = 200
 
 
@@ -170,8 +186,9 @@ def _baseline_identity(
     selection: BackendSelection,
     generation: GenerationConfig,
     limit: int | None,
+    base_system_prompt: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    key = {
+    key: dict[str, Any] = {
         "dataset_manifest": manifest_hash,
         "model": entry.id,
         "repo": source.repo,
@@ -183,6 +200,8 @@ def _baseline_identity(
         "generation": {"max_new_tokens": generation.max_new_tokens},
         "limit": limit,
     }
+    if base_system_prompt is not None:  # only when set, so other baseline IDs don't change
+        key["base_system_prompt_sha256"] = _sha(base_system_prompt)
     return f"bl_{_sha(json.dumps(key, sort_keys=True))[:12]}", key
 
 
@@ -240,7 +259,10 @@ def _store_baseline(
     limit: int | None,
     started: str,
     warnings: list[str],
+    system_prompt_sha256: str | None = None,
 ) -> tuple[Path, dict[str, Any]]:
+    """Store base answers. ``system_prompt_sha256`` is the prompt they were generated with
+    (default: the dataset's)."""
     source = entry.sources[selection.backend.value]
     metadata = {
         "baseline_id": baseline_id,
@@ -257,7 +279,7 @@ def _store_baseline(
             "chat_template_kwargs": entry.chat_template_kwargs,
             "template_checksum": template_checksum,
         },
-        "system_prompt_sha256": manifest.system_prompt_sha256,
+        "system_prompt_sha256": system_prompt_sha256 or manifest.system_prompt_sha256,
         "generation": {"max_new_tokens": generation.max_new_tokens, "decoding": "greedy"},
         "backend": selection.backend.value,
         "device": selection.device,
@@ -436,6 +458,56 @@ def _reusable_baseline(
     return rows, meta
 
 
+def extra_id(question: str) -> str:
+    return f"xq_{_sha(question)[:16]}"
+
+
+def check_extra_questions(folder: Path, extras: list[str]) -> None:
+    """Refuse extra test questions that repeat or closely reword a dataset question (any
+    split) or each other.
+
+    A question the model trained on would make the fine-tuned answers look better than they
+    are; one already in the test split, or given twice, would be counted twice. Uses the
+    dataset's near-duplicate threshold (or the default when the dataset switched it off).
+    """
+    manifest = read_manifest(folder)
+    threshold = manifest.config.get("near_duplicate_threshold") or DEFAULT_THRESHOLD
+    dataset: list[tuple[str, str]] = []  # (partition, question)
+    for partition, name in PARTITION_FILES.items():
+        text = (folder / name).read_text(encoding="utf-8")
+        dataset += [
+            (partition, json.loads(line)["messages"][1]["content"])
+            for line in text.split("\n")
+            if line
+        ]
+    texts = [q for _, q in dataset] + list(extras)
+    offset = len(dataset)
+    problems: dict[int, str] = {}
+    for pair in near_pairs(texts, threshold):
+        if pair.b < offset:
+            continue  # two dataset questions: the builder's business
+        number = pair.b - offset + 1
+        if pair.a >= offset:
+            what = f"repeats extra question {pair.a - offset + 1}"
+        else:
+            where = {"train": "training", "valid": "validation", "test": "test"}[dataset[pair.a][0]]
+            what = f"is the same as or reworded from a {where} question"
+        problems.setdefault(number, f"extra question {number} {what}")
+    if problems:
+        shown = [problems[n] for n in sorted(problems)][:_MAX_EXTRA_PROBLEMS]
+        more = len(problems) - len(shown)
+        raise ConfigError(
+            "Some extra test questions are already in the dataset or repeat each other: "
+            + "; ".join(shown)
+            + (f"; and {more} more" if more else "")
+            + ".",
+            hint=(
+                "Remove or rewrite them. A question the model trained on makes the fine-tuned "
+                "answers look better than they are, and a repeated one counts twice."
+            ),
+        )
+
+
 # --------------------------------------------------------------------------- start an evaluation
 
 
@@ -476,6 +548,8 @@ def start_evaluation(request: EvaluateRequest, *, detach: bool) -> EvaluationSta
     paths = open_registry(request.home)
     run_dir, plan, _, _ = _finished_run(paths, request.run_id)
     get_backend(BackendSelection.model_validate(plan["selection"]).backend)  # fails off-platform
+    if config.extra_questions:
+        check_extra_questions(Path(plan["dataset_dir"]), config.extra_questions)
     evaluation_id = new_evaluation_id()
     eval_dir = run_dir / EVALUATION_DIR / evaluation_id
     eval_dir.mkdir(parents=True)
@@ -545,8 +619,8 @@ def _from_baseline(row: dict[str, Any]) -> dict[str, Any]:
     return {k: row[k] for k in keys}
 
 
-def _item_hash(question: str, reference: str) -> str:
-    return _sha(f"{question}\0{reference}")
+def _item_hash(question: str, reference: str | None) -> str:
+    return _sha(f"{question}\0{reference or ''}")
 
 
 def _answers_ab(row: dict[str, Any], a_model: str) -> tuple[str, str]:
@@ -604,15 +678,20 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
     items = _test_items(folder, dataset_id, limit)
     generation = GenerationConfig(max_new_tokens=config.generation.max_new_tokens)
     manifest_hash = _manifest_hash(paths, dataset_id, folder)
+    # The base model answers the test items (and extra questions) with this prompt; the
+    # regression set always uses the training prompt on both sides (it measures forgetting).
+    base_prompt = config.base_system_prompt or system_prompt
+    base_prompt_sha = _sha(base_prompt)
     baseline_id, key = _baseline_identity(
-        manifest_hash, entry, source, selection, generation, limit
+        manifest_hash, entry, source, selection, generation, limit, config.base_system_prompt
     )
-    reusable = _reusable_baseline(paths, baseline_id, items, manifest.system_prompt_sha256)
+    reusable = _reusable_baseline(paths, baseline_id, items, base_prompt_sha)
     regression = load_regression_set().items if config.include_regression_set else []
     questions = [messages[1]["content"] for _, messages in items]
     prompts = [r.prompt for r in regression]
+    extras = list(config.extra_questions)
 
-    total = (0 if reusable else len(items)) + 2 * len(regression) + len(items)
+    total = (0 if reusable else len(items)) + 2 * len(regression) + len(items) + 2 * len(extras)
     done = 0
 
     def counter(label: str) -> Callable[[int, int], None]:
@@ -625,14 +704,15 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
 
     started = utc_now()
     base_regression: list[GenerationResult] = []
-    if reusable is None or regression:
+    base_extra: list[GenerationResult] = []
+    if reusable is None or regression or extras:
         backend, loaded = load_model(entry, selection, allow_download=allow_download)
         try:
             if reusable is None:
                 results = _generate(
                     backend,
                     loaded,
-                    system_prompt,
+                    base_prompt,
                     questions,
                     generation,
                     ctx.check_cancel,
@@ -654,10 +734,22 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
                     limit=limit,
                     started=started,
                     warnings=[],
+                    system_prompt_sha256=base_prompt_sha,
                 )
                 reused, base_rows = False, generated
             else:
                 reused, (base_rows, baseline_meta) = True, reusable
+            # Extra questions aren't part of the stored baseline: they come from the evaluate
+            # config, not the dataset, so they're answered fresh every time.
+            base_extra = _generate(
+                backend,
+                loaded,
+                base_prompt,
+                extras,
+                generation,
+                ctx.check_cancel,
+                counter("base model: your question"),
+            )
             base_regression = _generate(
                 backend,
                 loaded,
@@ -684,6 +776,15 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
             generation,
             ctx.check_cancel,
             counter("fine-tuned: test item"),
+        )
+        tuned_extra = _generate(
+            backend,
+            loaded,
+            system_prompt,
+            extras,
+            generation,
+            ctx.check_cancel,
+            counter("fine-tuned: your question"),
         )
         tuned_regression = _generate(
             backend,
@@ -721,6 +822,24 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
                 "tuned": _side(_as_row(tuned), expect),
             }
         )
+    for position, (question, base, tuned) in enumerate(
+        zip(extras, base_extra, tuned_extra, strict=True), start=len(items) + 1
+    ):
+        # No approved answer: only the shape checks that need no expectations apply.
+        rows.append(
+            {
+                "set": "test",
+                "extra": True,
+                "item_id": extra_id(question),
+                "position": position,
+                "line": None,
+                "category": EXTRA_CATEGORY,
+                "question": question,
+                "reference": None,
+                "base": _side(_as_row(base), Expectations()),
+                "tuned": _side(_as_row(tuned), Expectations()),
+            }
+        )
     for position, (item, base, tuned) in enumerate(
         zip(regression, base_regression, tuned_regression, strict=True), start=1
     ):
@@ -750,6 +869,24 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
         }
         for r in test_rows
     ]
+    # A few pairs again at the end, A and B swapped, to measure judging consistency.
+    repeats = pick_repeats(
+        config.review_seed,
+        evaluation_id,
+        [i["item_id"] for i in eval_items],
+        min(config.consistency_repeats, len(eval_items) // 5),
+    )
+    by_id = {i["item_id"]: i for i in eval_items}
+    row_by_id = {r["item_id"]: r for r in test_rows}
+    repeat_items = [
+        {
+            **by_id[item_id],
+            "item_id": repeat_id(item_id),
+            "position": len(eval_items) + number,
+            "a_model": swapped(by_id[item_id]["a_model"]),
+        }
+        for number, item_id in enumerate(repeats, start=1)
+    ]
     metadata = {
         "evaluation_id": evaluation_id,
         "run_id": run_id,
@@ -757,8 +894,10 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
         "dataset_manifest_sha256": manifest_hash,
         "split": "test",
         "test_items": len(test_rows),
+        "extra_items": len(extras),
         "test_set_sha256": _sha("\n".join(i["content_hash"] for i in eval_items)),
         "limit": limit,
+        "consistency_repeats": len(repeat_items),
         "regression_items": len(regression),
         "regression_set_version": load_regression_set().version if regression else None,
         "config": config.model_dump(mode="json"),
@@ -772,6 +911,8 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
         },
         "adapter_path": str(adapter),
         "system_prompt_sha256": manifest.system_prompt_sha256,
+        "base_system_prompt_sha256": base_prompt_sha,
+        "base_prompt": "custom" if config.base_system_prompt else "training",
         "generation": {"max_new_tokens": generation.max_new_tokens, "decoding": "greedy"},
         "backend": selection.backend.value,
         "device": selection.device,
@@ -786,14 +927,18 @@ def _generate_answers(ctx: JobContext, evaluation: Any) -> dict[str, Any]:
     }
     _write_jsonl(eval_dir / RESULTS_FILE, rows)
     _write_json(eval_dir / METADATA_FILE, metadata)
+    review_items = eval_items + repeat_items
+    sheet_rows = test_rows + [
+        {**row_by_id[repeated_item(i["item_id"]) or ""], **i} for i in repeat_items
+    ]
     _write_sheet(
         eval_dir / REVIEW_SHEET,
         evaluation_id,
-        test_rows,
-        {i["item_id"]: i["a_model"] for i in eval_items},
+        sheet_rows,
+        {i["item_id"]: i["a_model"] for i in review_items},
     )
     with connect(paths.db) as conn:
-        repositories.replace_eval_items(conn, evaluation_id, eval_items)
+        repositories.replace_eval_items(conn, evaluation_id, review_items)
     return metadata
 
 
@@ -850,6 +995,9 @@ class EvaluationInfo(BaseModel):
     updated_at: str
     total: int = Field(description="Test pairs to review.")
     judged: int
+    base_wins: int = Field(
+        description="Judged pairs where the base model's answer was better (usable for KTO).",
+    )
 
 
 def _sync_status(paths: AppPaths, row: Any) -> Any:
@@ -869,8 +1017,14 @@ def _sync_status(paths: AppPaths, row: Any) -> Any:
 def _info(paths: AppPaths, row: Any) -> EvaluationInfo:
     row = _sync_status(paths, row)
     with connect(paths.db) as conn:
-        total = len(repositories.list_eval_items(conn, row["id"]))
-        judged = len(repositories.list_judgements(conn, row["id"]))
+        items = repositories.list_eval_items(conn, row["id"])
+        judgements = repositories.list_judgements(conn, row["id"])
+    a_models = {i["item_id"]: i["a_model"] for i in items if not repeated_item(i["item_id"])}
+    base_wins = sum(
+        1
+        for j in judgements
+        if j["item_id"] in a_models and unblind(j["judgement"], a_models[j["item_id"]]) == "base"
+    )
     return EvaluationInfo(
         id=row["id"],
         run_id=row["run_id"],
@@ -880,8 +1034,9 @@ def _info(paths: AppPaths, row: Any) -> EvaluationInfo:
         job_id=row["job_id"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
-        total=total,
-        judged=judged,
+        total=len(items),
+        judged=len(judgements),
+        base_wins=base_wins,
     )
 
 
@@ -918,6 +1073,51 @@ def _ready(paths: AppPaths, evaluation_id: str) -> Any:
     return row
 
 
+def judged_losses(paths: AppPaths, evaluation_id: str) -> list[JudgedLoss]:
+    """Test pairs of a ready evaluation where blind review judged the base model's answer
+    better, with the question asked and the fine-tuned model's answer (for KTO)."""
+    row = _ready(paths, evaluation_id)
+    eval_dir = Path(row["eval_dir"])
+    meta = json.loads((eval_dir / METADATA_FILE).read_text(encoding="utf-8"))
+    dataset_id, folder, _ = locate_dataset(paths, meta["dataset_id"])
+    test_index = sorted(
+        (r for r in read_index(folder) if r.partition == "test"), key=lambda r: r.line
+    )
+    results = {r["item_id"]: r for r in _read_jsonl(eval_dir / RESULTS_FILE) if r["set"] == "test"}
+    with connect(paths.db) as conn:
+        items = repositories.list_eval_items(conn, evaluation_id)
+        judgements = {
+            j["item_id"]: j["judgement"] for j in repositories.list_judgements(conn, evaluation_id)
+        }
+    losses = []
+    for item in items:
+        if repeated_item(item["item_id"]):
+            continue  # a consistency repeat; its original is handled on its own
+        judgement = judgements.get(item["item_id"])
+        if judgement is None or unblind(judgement, item["a_model"]) != "base":
+            continue
+        result = results.get(item["item_id"])
+        if result is not None and result.get("extra"):
+            continue  # the user's own question: no dataset record to attach it to
+        position = item["position"]
+        index = test_index[position - 1] if 0 < position <= len(test_index) else None
+        if index is None or index.record_id != item["item_id"] or result is None:
+            raise FlipTunedError(
+                f"Evaluation {evaluation_id} no longer matches dataset {dataset_id}.",
+                hint="Leave this evaluation out of kto_undesirable_from_evaluations.",
+            )
+        losses.append(
+            JudgedLoss(
+                evaluation_id=evaluation_id,
+                source_id=index.source_id,
+                record_id=index.record_id,
+                question=result["question"],
+                answer=result["tuned"]["output"],
+            )
+        )
+    return losses
+
+
 # --------------------------------------------------------------------------- blind review
 
 
@@ -929,7 +1129,9 @@ class ReviewPair(BaseModel):
     position: int = Field(description="1-based place in the review order.")
     category: str | None
     question: str
-    reference: str = Field(description="The approved answer from the dataset.")
+    reference: str | None = Field(
+        description="The approved answer from the dataset; None for your own extra questions."
+    )
     answer_a: str
     answer_b: str
     judgement: Judgement | None = Field(description="The current judgement, if reviewed already.")
@@ -976,7 +1178,7 @@ def review_queue(request: ReviewRequest) -> ReviewQueue:
         for r in _read_jsonl(Path(row["eval_dir"]) / RESULTS_FILE)
         if r["set"] == "test"
     }
-    result = results[chosen["item_id"]]
+    result = results[repeated_item(chosen["item_id"]) or chosen["item_id"]]
     answer_a, answer_b = _answers_ab(result, chosen["a_model"])
     queue.pair = ReviewPair(
         evaluation_id=row["id"],
@@ -1141,7 +1343,22 @@ class ScoreResult(BaseModel):
     evidence_level: str = Field(
         default="standard", description="standard, small_dataset (weaker evidence) or custom."
     )
+    base_prompt: Literal["training", "custom"] = Field(
+        default="training",
+        description=(
+            "System prompt of the base model's answers: the training one (the standard "
+            "comparison) or your own (fine-tuning vs prompting)."
+        ),
+    )
     reasons: list[str]
+    consistency: JudgingConsistency | None = Field(
+        default=None,
+        description="Pairs you judged twice (A and B swapped, unannounced) and how many agreed.",
+    )
+    evidence_hint: EvidenceHint | None = Field(
+        default=None,
+        description="How many more reviewed pairs a clear verdict would likely need, if any.",
+    )
     criteria: list[Criterion]
     test_items: int
     judged: int
@@ -1193,8 +1410,10 @@ def _limitations(
     metrics: EvaluationMetrics, config: EvaluateConfig, exposure: PriorExposure
 ) -> list[str]:
     n, minimum = metrics.test_items, config.acceptance.min_test_items
+    extra = len(config.extra_questions)
     lines = [
         f"The test set has {n} items"
+        + (f" ({extra} of them your own extra questions)" if extra else "")
         + (f", fewer than the {minimum} a verdict needs." if n < minimum else "."),
         "No generated code was run: Python and JSON code blocks were parsed only, and other "
         "languages get no syntax check.",
@@ -1203,6 +1422,19 @@ def _limitations(
         "model can't check its answers against sources.",
         "Falling training loss alone is not evidence that the model improved.",
     ]
+    if config.base_system_prompt:
+        lines.append(
+            "The base model answered the test items with your own system prompt, the "
+            "fine-tuned model with the training one: this compares fine-tuning with prompting "
+            "the base model, so an accepted verdict means fine-tuning beat that prompt on these "
+            "questions. The general coding prompts use the training prompt for both."
+        )
+    if extra:
+        lines.append(
+            f"Your {extra} extra question(s) have no approved answer: word overlap leaves them "
+            "out, the automatic checks only look at general shape, and the blind review is "
+            "the only judge of their correctness."
+        )
     if metrics.limited_to is not None:
         lines.append(
             f"Only the first {metrics.limited_to} test items were evaluated (--limit); evaluate "
@@ -1233,9 +1465,14 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
         judgements = repositories.list_judgements(conn, evaluation_id)
 
     a_models = {i["item_id"]: i["a_model"] for i in items}
-    outcomes: dict[str, Outcome] = {
+    every: dict[str, Outcome] = {
         j["item_id"]: unblind(j["judgement"], a_models[j["item_id"]]) for j in judgements
     }
+    consistency = judging_consistency(
+        [i["item_id"] for i in items if repeated_item(i["item_id"])], every
+    )
+    items = [i for i in items if not repeated_item(i["item_id"])]  # repeats never count
+    outcomes = {item_id: o for item_id, o in every.items() if not repeated_item(item_id)}
     counts = Counter(outcomes.values())
     categories = category_results({i["item_id"]: i["category"] for i in items}, outcomes)
     deterministic = check_summary(test_rows)
@@ -1273,6 +1510,7 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
         generation={side: generation_stats(rows, side) for side in ("base", "tuned")},
         prior_exposure=exposure,
         limited_to=meta.get("limit"),
+        consistency=consistency,
     )
     limitations = _limitations(metrics, config, exposure)
     overlap = mean_overlap(test_rows)
@@ -1333,7 +1571,10 @@ def score_evaluation(request: ScoreRequest) -> ScoreResult:
         run_id=evaluation["run_id"],
         verdict=verdict.verdict,
         evidence_level=config.evidence_level,
+        base_prompt="custom" if config.base_system_prompt else "training",
         reasons=verdict.reasons,
+        consistency=consistency,
+        evidence_hint=verdict.evidence_hint,
         criteria=verdict.criteria,
         test_items=inputs.test_items,
         judged=inputs.judged,

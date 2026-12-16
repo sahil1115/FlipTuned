@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FlipTuned",
-    "version": "0.5.10"
+    "version": "0.5.11"
   },
   "paths": {
     "/api/doctor": {
@@ -166,7 +166,7 @@
     "/api/sources/{source}/uploads": {
       "post": {
         "summary": "Upload",
-        "description": "Upload one file as the raw request body (.csv, .xlsx, .md or .txt).",
+        "description": "Upload one file as the raw request body (.csv, .xlsx, .jsonl, .md or .txt).",
         "operationId": "upload_api_sources__source__uploads_post",
         "parameters": [
           {
@@ -2159,6 +2159,28 @@
         }
       }
     },
+    "/api/evaluations": {
+      "get": {
+        "summary": "List All Evaluations",
+        "operationId": "list_all_evaluations_api_evaluations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvaluationInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List All Evaluations Api Evaluations Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/evaluations/{evaluation_id}": {
       "get": {
         "summary": "Get Evaluation",
@@ -3277,6 +3299,30 @@
             ],
             "title": "First Difference",
             "description": "Character where the answers first differ."
+          },
+          "top_token_agreement": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Token Agreement",
+            "description": "Share of the adapter's answer tokens where the merged model's top choice is the same (teacher-forced)."
+          },
+          "max_logprob_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Logprob Change",
+            "description": "Largest change in an answer token's log-probability."
           }
         },
         "type": "object",
@@ -4161,6 +4207,11 @@
           "judged": {
             "type": "integer",
             "title": "Judged"
+          },
+          "base_wins": {
+            "type": "integer",
+            "title": "Base Wins",
+            "description": "Judged pairs where the base model's answer was better (usable for KTO)."
           }
         },
         "type": "object",
@@ -4174,7 +4225,8 @@
           "created_at",
           "updated_at",
           "total",
-          "judged"
+          "judged",
+          "base_wins"
         ],
         "title": "EvaluationInfo"
       },
@@ -4205,6 +4257,62 @@
         ],
         "title": "EvaluationStart"
       },
+      "EvidenceHint": {
+        "properties": {
+          "win_rate": {
+            "type": "number",
+            "title": "Win Rate",
+            "description": "Estimated fine-tuned share of pairs with a winner: (wins + 1) / (decided + 2)."
+          },
+          "decided_pairs_now": {
+            "type": "integer",
+            "title": "Decided Pairs Now"
+          },
+          "decided_pairs_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided Pairs Needed",
+            "description": "Pairs with a winner for an 80% chance of a clear sign test at that rate (and the minimum the verdict asks for). None: more than 1000."
+          },
+          "test_items_now": {
+            "type": "integer",
+            "title": "Test Items Now"
+          },
+          "test_items_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Items Needed",
+            "description": "Test items that would give that many pairs with a winner at the tie rate so far."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "win_rate",
+          "decided_pairs_now",
+          "decided_pairs_needed",
+          "test_items_now",
+          "test_items_needed",
+          "message"
+        ],
+        "title": "EvidenceHint",
+        "description": "How much more evidence a clear verdict would likely need, if the trend so far holds."
+      },
       "ExportBody": {
         "properties": {
           "merge": {
@@ -4212,6 +4320,17 @@
             "title": "Merge",
             "description": "Also build a merged standalone model.",
             "default": false
+          },
+          "gguf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GgufChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Also write a GGUF file with an Ollama Modelfile (implies merge)."
           },
           "allow_download": {
             "type": "boolean",
@@ -4247,6 +4366,33 @@
           "created_at": {
             "type": "string",
             "title": "Created At"
+          },
+          "gguf_type": {
+            "type": "string",
+            "title": "Gguf Type",
+            "description": "GGUF type asked for: none, f16 or q8_0.",
+            "default": "none"
+          },
+          "gguf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GgufExport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MergeCheckSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The before/after merge check (merged exports)."
           }
         },
         "type": "object",
@@ -4321,6 +4467,16 @@
               }
             ]
           },
+          "gguf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GgufExport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notes": {
             "items": {
               "type": "string"
@@ -4385,6 +4541,66 @@
           "job"
         ],
         "title": "ExportStart"
+      },
+      "GgufChoice": {
+        "type": "string",
+        "enum": [
+          "f16",
+          "q8_0"
+        ],
+        "title": "GgufChoice",
+        "description": "GGUF weight types FlipTuned can write (pure Python, no llama.cpp tools needed)."
+      },
+      "GgufExport": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "The GGUF file."
+          },
+          "gguf_type": {
+            "type": "string",
+            "title": "Gguf Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "modelfile": {
+            "type": "string",
+            "title": "Modelfile",
+            "description": "The Ollama Modelfile next to it."
+          },
+          "ollama_name": {
+            "type": "string",
+            "title": "Ollama Name"
+          },
+          "ollama_command": {
+            "type": "string",
+            "title": "Ollama Command",
+            "description": "Command that adds the model to Ollama."
+          },
+          "has_template": {
+            "type": "boolean",
+            "title": "Has Template"
+          },
+          "has_system": {
+            "type": "boolean",
+            "title": "Has System"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "gguf_type",
+          "size_bytes",
+          "modelfile",
+          "ollama_name",
+          "ollama_command",
+          "has_template",
+          "has_system"
+        ],
+        "title": "GgufExport"
       },
       "GpuInfo": {
         "properties": {
@@ -4557,6 +4773,34 @@
             "title": "Cpu Max Params B",
             "description": "Largest model, in billions of parameters, allowed to train on CPU. CPU training is very slow.",
             "default": 1.0
+          },
+          "neftune_noise_alpha": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 50.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neftune Noise Alpha",
+            "description": "NEFTune: add random noise to the word embeddings while training (the paper used 5). Can make answers to small instruction datasets fuller and more natural; check with an evaluation. Empty turns it off. SFT and KTO only; not on MLX."
+          },
+          "loraplus_lr_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 64.0,
+                "exclusiveMinimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loraplus Lr Ratio",
+            "description": "LoRA+: the adapter's B matrices learn this many times faster than its A matrices (the paper suggests 16). Often reaches the same loss in fewer steps; lower the learning rate if training gets unstable. Empty turns it off. Not on MLX."
           }
         },
         "additionalProperties": false,
@@ -4884,6 +5128,46 @@
           "judged"
         ],
         "title": "JudgeResult"
+      },
+      "JudgingConsistency": {
+        "properties": {
+          "repeats": {
+            "type": "integer",
+            "title": "Repeats",
+            "description": "Pairs shown twice."
+          },
+          "compared": {
+            "type": "integer",
+            "title": "Compared",
+            "description": "Repeats where both judgements are in."
+          },
+          "agreed": {
+            "type": "integer",
+            "title": "Agreed",
+            "description": "Of those, how many named the same winner (or tie) twice."
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Plain-language summary once a repeat is compared."
+          }
+        },
+        "type": "object",
+        "required": [
+          "repeats",
+          "compared",
+          "agreed",
+          "message"
+        ],
+        "title": "JudgingConsistency",
+        "description": "Pairs judged twice (the second time with A and B swapped, unannounced)."
       },
       "LengthStats": {
         "properties": {
@@ -5305,6 +5589,47 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "scored_tokens": {
+            "type": "integer",
+            "title": "Scored Tokens",
+            "description": "Answer tokens scored by both models (0: backend can't score).",
+            "default": 0
+          },
+          "top_token_agreement": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Token Agreement",
+            "description": "Over all scored tokens; 1.0 means no greedy choice changed."
+          },
+          "mean_logprob_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Logprob Change",
+            "description": "Mean absolute change in an answer token's log-probability."
+          },
+          "max_logprob_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Logprob Change"
           }
         },
         "type": "object",
@@ -5315,6 +5640,46 @@
           "items"
         ],
         "title": "MergeCheck"
+      },
+      "MergeCheckSummary": {
+        "properties": {
+          "prompts": {
+            "type": "integer",
+            "title": "Prompts"
+          },
+          "identical": {
+            "type": "integer",
+            "title": "Identical"
+          },
+          "top_token_agreement": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Token Agreement"
+          },
+          "max_logprob_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Logprob Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompts",
+          "identical"
+        ],
+        "title": "MergeCheckSummary"
       },
       "MessageBody": {
         "properties": {
@@ -5836,6 +6201,12 @@
             "type": "integer",
             "title": "Duplicates"
           },
+          "near_duplicates": {
+            "type": "integer",
+            "title": "Near Duplicates",
+            "description": "Pairs of reworded questions, listed in near_duplicates.json (builder 3+).",
+            "default": 0
+          },
           "warnings": {
             "items": {
               "$ref": "#/components/schemas/BuildWarning"
@@ -5962,6 +6333,12 @@
           "allow_download": {
             "type": "boolean",
             "title": "Allow Download",
+            "default": false
+          },
+          "then_evaluate": {
+            "type": "boolean",
+            "title": "Then Evaluate",
+            "description": "Start generating the evaluation answers when training ends.",
             "default": false
           }
         },
@@ -6090,7 +6467,7 @@
           "only_duplicates": {
             "type": "boolean",
             "title": "Only Duplicates",
-            "description": "Only records whose question appears more than once.",
+            "description": "Only records whose question appears more than once, exactly or reworded.",
             "default": false
           },
           "include_source_blocks": {
@@ -6206,6 +6583,22 @@
             ],
             "title": "Duplicate Cluster"
           },
+          "duplicate_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "near"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Kind",
+            "description": "'exact': the same question; 'near': reworded copies (similar wording)."
+          },
           "source_file": {
             "type": "string",
             "title": "Source File"
@@ -6307,9 +6700,16 @@
             "title": "Question"
           },
           "reference": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Reference",
-            "description": "The approved answer from the dataset."
+            "description": "The approved answer from the dataset; None for your own extra questions."
           },
           "answer_a": {
             "type": "string",
@@ -7217,7 +7617,7 @@
             },
             "type": "array",
             "title": "Text Files",
-            "description": "Markdown and TXT files (paths relative to root)."
+            "description": "Files read without a column mapping (paths relative to root): Markdown, TXT, and JSONL files whose first line is a chat object."
           },
           "unreadable_files": {
             "items": {
@@ -7275,12 +7675,44 @@
             "description": "standard, small_dataset (weaker evidence) or custom.",
             "default": "standard"
           },
+          "base_prompt": {
+            "type": "string",
+            "enum": [
+              "training",
+              "custom"
+            ],
+            "title": "Base Prompt",
+            "description": "System prompt of the base model's answers: the training one (the standard comparison) or your own (fine-tuning vs prompting).",
+            "default": "training"
+          },
           "reasons": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Reasons"
+          },
+          "consistency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgingConsistency"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pairs you judged twice (A and B swapped, unannounced) and how many agreed."
+          },
+          "evidence_hint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceHint"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many more reviewed pairs a clear verdict would likely need, if any."
           },
           "criteria": {
             "items": {
@@ -7954,6 +8386,12 @@
             "type": "boolean",
             "title": "Allow Download",
             "description": "Download model files if missing.",
+            "default": false
+          },
+          "then_evaluate": {
+            "type": "boolean",
+            "title": "Then Evaluate",
+            "description": "Start generating the evaluation answers when training ends.",
             "default": false
           }
         },

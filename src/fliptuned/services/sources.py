@@ -26,7 +26,7 @@ from fliptuned.registry.db import connect
 from fliptuned.services.scan import ScanRequest, ScanResult, scan_folder
 from fliptuned.services.settings import allowed_roots, get_settings, open_home
 
-UPLOAD_TYPES = (".csv", ".xlsx", ".md", ".txt")
+UPLOAD_TYPES = (".csv", ".xlsx", ".jsonl", ".md", ".txt")
 
 
 class BrowseRequest(BaseModel):

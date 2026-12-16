@@ -183,8 +183,45 @@ def test_golden_dataset_digest(home: Path) -> None:
     assert digest == GOLDEN_INDEX_DIGEST
 
 
-# Pinned on Windows (2026-10-29); CI checks it on Linux and macOS.
-GOLDEN_INDEX_DIGEST = "9294969e8d32c677289b225ec26a3aec02f050310de1765fee755bb0de9bde64"
+def test_near_duplicates_listed_and_grouped(home: Path, tmp_path: Path) -> None:
+    result = _build(home)
+    folder = Path(result.path)
+    pairs = json.loads((folder / "near_duplicates.json").read_text(encoding="utf-8"))
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert len(pairs) == result.counts.near_duplicates == manifest["counts"]["near_duplicates"] > 0
+    assert all(0.65 <= p["similarity"] < 1 for p in pairs)
+    index = {(r.source_id, r.record_id): r for r in read_index(folder)}
+    assert any(r.group_source == "near_duplicate_cluster" for r in index.values())
+    crossing = [
+        p
+        for p in pairs
+        if index[(p["source_id"], p["record_id"])].partition
+        != index[(p["other_source_id"], p["other_record_id"])].partition
+    ]
+    # Only records whose own group/thread columns differ may land apart, and the build says so.
+    assert crossing and all(
+        index[(p[s], p[r])].group_source in {"explicit_column", "thread", "source_file"}
+        for p in crossing
+        for s, r in (("source_id", "record_id"), ("other_source_id", "other_record_id"))
+    )
+    assert "near_duplicates_across_partitions" in {w.code for w in result.warnings}
+
+    off = _build(home, dataset_config(tmp_path, name="off.yaml", near_duplicate_threshold=None))
+    off_folder = Path(off.path)
+    assert off.counts.near_duplicates == 0
+    assert json.loads((off_folder / "near_duplicates.json").read_text(encoding="utf-8")) == []
+    digest = hashlib.sha256((off_folder / "index.jsonl").read_bytes()).hexdigest()
+    assert digest == GOLDEN_INDEX_DIGEST_NO_NEAR
+    assert "near_duplicates_across_partitions" not in {w.code for w in off.warnings}
+
+    with pytest.raises(ConfigError):
+        _build(home, dataset_config(tmp_path, name="bad.yaml", near_duplicate_threshold=1.5))
+
+
+# Pinned on Windows (2026-12-16, builder 3: near-duplicate questions share a group); CI checks
+# it on Linux and macOS. With near_duplicate_threshold off the builder-2 digest comes back.
+GOLDEN_INDEX_DIGEST = "678da250abda4d6edcb2afc1c2fca6aac13323a0080d7f94fccdf2a9b90d946e"
+GOLDEN_INDEX_DIGEST_NO_NEAR = "9294969e8d32c677289b225ec26a3aec02f050310de1765fee755bb0de9bde64"
 
 
 def test_seq_length_quarantine_and_truncation(home: Path, tmp_path: Path) -> None:
@@ -397,3 +434,56 @@ def test_cli_build_and_audit_round_trip(home: Path) -> None:
     assert audit.exit_code == 0 and "Tokens" in audit.output
     valid = runner.invoke(app, ["validate-dataset", "fixtures", "--home", str(home), "--json"])
     assert valid.exit_code == 0 and json.loads(valid.output)["ok"] is True
+
+
+def test_judged_losses_checks_and_pinning(home: Path) -> None:
+    from fliptuned.dataset.builder import JudgedLoss, canonical_messages
+
+    base = load_config(SAMPLE_DATASET, DatasetConfig)
+    config = base.model_copy(
+        update={
+            "preference": base.preference.model_copy(
+                update={"kto_undesirable_from_evaluations": ["ev_x"]}
+            )
+        }
+    )
+    items = _all_records(home)
+    plain = plan_dataset(items, config, FakeCounter())
+    held = [e for p in ("valid", "test") for e in plain.partitions[p] if not e.record.privacy_flags]
+    e1, e2, e3, e4, e5 = held[:5]
+
+    def loss(e, answer: str, question: str | None = None) -> JudgedLoss:
+        asked = canonical_messages(config.system_prompt, e.record, {})[1]["content"]
+        return JudgedLoss("ev_x", e.source_id, e.record.id, question or asked, answer)
+
+    losses = [
+        loss(e1, "A worse answer."),
+        loss(e1, "  A worse   answer.\r\n"),  # the same answer again (whitespace aside)
+        loss(e2, "Another worse answer."),
+        loss(e3, e3.record.answer or ""),  # identical to the approved answer
+        loss(e4, "Use AKIAIOSFODNN7EXAMPLE as the key."),  # privacy finding
+        loss(e5, "Fine.", question="A question that was edited since."),
+        loss(e5, "word " * 5000),  # too long
+        JudgedLoss("ev_x", "src_none", "qa_404", "Q?", "A."),
+    ]
+    plan = plan_dataset(items, config, FakeCounter(), losses)
+    assert plan.judged_losses == {
+        "over_max_seq_length": 1,
+        "privacy_finding": 1,
+        "question_changed": 1,
+        "record_not_in_dataset": 1,
+        "repeated": 1,
+        "same_as_approved_answer": 1,
+        "used": 2,
+    }
+    where = {(e.source_id, e.record.id): p for p in PARTITIONS for e in plan.partitions[p]}
+    assert where[(e1.source_id, e1.record.id)] == where[(e2.source_id, e2.record.id)] == "train"
+    assert sorted(" ".join((e.record.answer or "").split()) for e in plan.undesirable) == [
+        "A worse answer.",
+        "Another worse answer.",
+    ]
+    # Shuffled losses give the same plan.
+    again = plan_dataset(items, config, FakeCounter(), list(reversed(losses)))
+    assert [e.record.answer for e in again.undesirable] == [
+        e.record.answer for e in plan.undesirable
+    ]

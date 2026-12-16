@@ -57,10 +57,15 @@ const OWN_CONTROLS = new Set([
 ]);
 
 /** Advanced fields that only apply to one technique, hidden (and never sent) otherwise. */
+const NEFTUNE = "training.hf_peft.neftune_noise_alpha";
+/** Transformers + PEFT only: mlx-lm has neither NEFTune nor LoRA+. */
+const PEFT_ONLY_FIELDS = [NEFTUNE, "training.hf_peft.loraplus_lr_ratio"];
+
 function hiddenByTechnique(path: string, form: TrainingForm): boolean {
   if (path.startsWith("kto.")) return form.method !== "kto";
   if (path.startsWith("grpo.")) return form.method !== "grpo";
   if (path === "multitask.temperature") return !form.balance;
+  if (path === NEFTUNE) return form.method === "grpo"; // supervised methods only
   return false;
 }
 
@@ -84,6 +89,8 @@ export const LABELS: Record<string, string> = {
   "training.mlx.num_layers": "LoRA layers",
   "training.hf_peft.target_modules": "Target modules",
   "training.hf_peft.cpu_max_params_b": "CPU limit (billions of parameters)",
+  "training.hf_peft.neftune_noise_alpha": "NEFTune noise (alpha)",
+  "training.hf_peft.loraplus_lr_ratio": "LoRA+ learning-rate ratio",
   "lora.rank": "Rank",
   "lora.alpha": "Alpha",
   "lora.dropout": "Dropout",
@@ -136,6 +143,9 @@ export function validateTrainingForm(form: TrainingForm, fields: SchemaField[], 
     if (raw === undefined || hiddenByTechnique(field.path, form)) continue;
     const { error } = parseField(field, raw);
     if (error) errors[field.path] = error;
+    else if (backend === "mlx" && PEFT_ONLY_FIELDS.includes(field.path) && raw.trim() !== "") {
+      errors[field.path] = "Not available on Apple Silicon (MLX). Clear it, or pick Transformers + PEFT.";
+    }
   }
   return errors;
 }

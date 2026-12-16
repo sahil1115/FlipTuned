@@ -95,7 +95,10 @@ def test_merge_export_with_before_after_check(home: Path, fake: FakeBackend) -> 
     assert manifest["kind"] == "merged" and manifest["merged"]["check"] == {
         "prompts": 5,
         "identical": 5,
+        "top_token_agreement": None,  # the fake backend can't score tokens
+        "max_logprob_change": None,
     }
+    assert check["scored_tokens"] == 0 and check["items"][0]["top_token_agreement"] is None
     assert {"merged/", "merge_check.json"} <= set(manifest["files"])
     # before = base + adapter, after = the merged folder; each released after use
     assert fake.loads == [Path(make_adapter_path(home, run_id))]
@@ -107,6 +110,40 @@ def test_merge_export_with_before_after_check(home: Path, fake: FakeBackend) -> 
 
 def make_adapter_path(home: Path, run_id: str) -> Path:
     return AppPaths(home).runs / run_id / "adapter"
+
+
+def test_merge_check_measures_drift(
+    home: Path, fake: FakeBackend, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fliptuned.training.backends.base import TokenScores
+
+    def generate(loaded, messages, config):
+        reply = FakeBackend.generate(fake, loaded, messages, config)
+        return reply.model_copy(update={"token_ids": [1, 2, 3, 4]})
+
+    scored: list[tuple[str, list[int]]] = []
+
+    def score_tokens(loaded, messages, token_ids):
+        merged = loaded.model_dir.name == "merged"
+        scored.append(("after" if merged else "before", token_ids))
+        return TokenScores(
+            logprobs=[-0.5, -1.0, -0.375 if merged else -0.25, -2.0],
+            top_ids=[1, 2, 9 if merged else 3, 4],
+        )
+
+    monkeypatch.setattr(fake, "generate", generate)
+    monkeypatch.setattr(fake, "score_tokens", score_tokens, raising=False)
+    result = _merge(home, make_run(home))
+    check = result.check
+    assert check is not None and len(scored) == 10
+    assert all(ids == [1, 2, 3, 4] for _, ids in scored)
+    assert (check.scored_tokens, check.top_token_agreement) == (20, 0.75)
+    assert (check.mean_logprob_change, check.max_logprob_change) == (0.03125, 0.125)
+    assert check.items[0].top_token_agreement == 0.75
+    assert "matches the adapter's at 75.0%" in result.notes[-1]
+    listed = export.list_exports(str(home), result.run_id)[0].check
+    assert listed is not None and (listed.identical, listed.top_token_agreement) == (5, 0.75)
+    assert listed.max_logprob_change == 0.125
 
 
 def test_merge_check_reports_differences(home: Path, fake: FakeBackend) -> None:

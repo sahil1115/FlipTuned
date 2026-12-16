@@ -186,12 +186,18 @@ function Judging({ info }: { info: Info }) {
             </p>
             <CodeText text={pair.question} />
           </section>
-          <details className="text-sm">
-            <summary className="cursor-pointer text-slate-700 dark:text-slate-300">Approved answer (reference)</summary>
-            <div className="mt-2 max-h-48 overflow-auto rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-              <CodeText text={pair.reference} />
-            </div>
-          </details>
+          {pair.reference == null ? (
+            <p className="text-sm text-slate-700 dark:text-slate-300">
+              Your own question: there's no approved answer, so judge on what you know.
+            </p>
+          ) : (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-slate-700 dark:text-slate-300">Approved answer (reference)</summary>
+              <div className="mt-2 max-h-48 overflow-auto rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                <CodeText text={pair.reference} />
+              </div>
+            </details>
+          )}
           <div className="grid gap-3 lg:grid-cols-2">
             {(["A", "B"] as const).map((side) => (
               <section key={side} aria-label={`Answer ${side}`} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">

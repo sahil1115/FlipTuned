@@ -246,6 +246,7 @@ function BuildForm({ onBuilt }: { onBuilt: (id: string) => void }) {
               <input type="checkbox" checked={form.ktoFromRejected} onChange={(e) => set("ktoFromRejected", e.target.checked)} />
               Also write rejected answers as undesirable examples (for KTO training)
             </label>
+            <LostAnswers chosen={form.ktoEvaluations} onChange={(ids) => set("ktoEvaluations", ids)} />
           </div>
         </details>
         {shownErrors.split && (
@@ -323,6 +324,35 @@ function Warnings({ warnings }: { warnings: Schemas["BuildWarning"][] }) {
   );
 }
 
+/** Evaluations with judged losses: the fine-tuned answers that lost become KTO examples. */
+function LostAnswers({ chosen, onChange }: { chosen: string[]; onChange: (ids: string[]) => void }) {
+  const evaluations = useQuery({
+    queryKey: ["evaluations"],
+    queryFn: () => unwrap(api.GET("/api/evaluations")),
+  });
+  const usable = (evaluations.data ?? []).filter((e) => e.status === "ready" && e.base_wins > 0);
+  if (!usable.length) return null;
+  const toggle = (id: string, on: boolean) => onChange(on ? [...chosen, id] : chosen.filter((c) => c !== id));
+  return (
+    <fieldset className="space-y-1 text-sm">
+      <legend className="font-medium">Also use answers the fine-tuned model lost in blind review (for KTO)</legend>
+      <p className="text-xs text-slate-600 dark:text-slate-400">
+        Where you judged the base model's answer better, the fine-tuned answer becomes an undesirable example. Those
+        questions move to train, so the new test set is smaller and its results don't compare one to one with that
+        evaluation.
+      </p>
+      {usable.map((e) => (
+        <label key={e.id} className="flex items-center gap-2">
+          <input type="checkbox" checked={chosen.includes(e.id)} onChange={(ev) => toggle(e.id, ev.target.checked)} />
+          <span>
+            {e.id} <span className="text-xs opacity-80">(run {e.run_id})</span>: {e.base_wins} lost of {e.judged} judged
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function DatasetStats({ datasetId }: { datasetId: string }) {
   const audit = useQuery({
     queryKey: ["dataset-audit", datasetId],
@@ -346,10 +376,11 @@ function DatasetStats({ datasetId }: { datasetId: string }) {
       }
     >
       <div className="space-y-4 text-sm">
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <Stat label="Records considered" value={a.input_records} />
           <Stat label="Included" value={a.included} />
           <Stat label="Duplicates removed" value={a.duplicates} />
+          <Stat label="Reworded-copy pairs" value={a.near_duplicates ?? 0} />
           <Stat label="Largest group" value={`${a.largest_group_size} (${Math.round(a.largest_group_share * 100)}%)`} />
         </dl>
         <p>

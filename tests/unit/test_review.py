@@ -70,6 +70,15 @@ def test_filters(home: Path) -> None:
     assert dups.total >= 4 and None not in clusters
     one = next(iter(sorted(clusters)))
     assert all(i.duplicate_cluster == one for i in _list(home, duplicate_cluster=one).items)
+    kinds: dict[str, set[str | None]] = {}
+    for i in dups.items:
+        kinds.setdefault(i.duplicate_cluster, set()).add(i.duplicate_kind)
+    assert all(len(k) == 1 for k in kinds.values())  # one kind per cluster
+    assert {k for ks in kinds.values() for k in ks} == {"exact", "near"}
+    near = next(c for c, k in kinds.items() if k == {"near"})
+    members = _list(home, duplicate_cluster=near).items
+    assert len(members) >= 2 and len({m.question for m in members}) >= 2
+    assert all(i.duplicate_kind is None for i in everything.items if i.duplicate_cluster is None)
     assert _list(home, category="testing").total == 12
     page = list_records(ListRecordsRequest(home=str(home), limit=10, offset=175))
     assert page.total == 181 and len(page.items) == 6

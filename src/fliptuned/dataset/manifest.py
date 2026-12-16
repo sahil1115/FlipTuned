@@ -19,6 +19,7 @@ INDEX_FILE = "index.jsonl"
 EXCLUSIONS_FILE = "exclusions.json"
 KTO_UNDESIRABLE_FILE = "kto_undesirable.jsonl"
 DUPLICATES_FILE = "duplicates.json"
+NEAR_DUPLICATES_FILE = "near_duplicates.json"
 MANIFEST_FILE = "manifest.json"
 
 
@@ -62,6 +63,10 @@ class CountInfo(BaseModel):
     excluded: dict[str, int]
     duplicates: int
     truncated: int
+    near_duplicates: int = Field(
+        default=0,
+        description="Pairs of reworded-copy questions, listed in near_duplicates.json (builder 3+).",
+    )
 
 
 class DatasetManifest(BaseModel):

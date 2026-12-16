@@ -150,6 +150,36 @@
           "exclusiveMinimum": 0,
           "title": "Cpu Max Params B",
           "type": "number"
+        },
+        "neftune_noise_alpha": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 50,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "NEFTune: add random noise to the word embeddings while training (the paper used 5). Can make answers to small instruction datasets fuller and more natural; check with an evaluation. Empty turns it off. SFT and KTO only; not on MLX.",
+          "title": "Neftune Noise Alpha"
+        },
+        "loraplus_lr_ratio": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 1,
+              "maximum": 64,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "LoRA+: the adapter's B matrices learn this many times faster than its A matrices (the paper suggests 16). Often reaches the same loss in fewer steps; lower the learning rate if training gets unstable. Empty turns it off. Not on MLX.",
+          "title": "Loraplus Lr Ratio"
         }
       },
       "title": "HfPeftTrainingOptions",

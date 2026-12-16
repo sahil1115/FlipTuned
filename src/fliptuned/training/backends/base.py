@@ -79,6 +79,17 @@ class GenerationResult(BaseModel):
     completion_tokens: int
     finish_reason: Literal["stop", "length"]
     seconds: float
+    token_ids: list[int] | None = Field(
+        default=None, exclude=True, description="The reply's token IDs, when the backend has them."
+    )
+
+
+class TokenScores(BaseModel):
+    """Teacher-forced scores of a given reply: per reply token, its log-probability and the
+    model's own top choice at that position."""
+
+    logprobs: list[float]
+    top_ids: list[int]
 
 
 @dataclass
@@ -141,6 +152,13 @@ class TrainingBackend(ABC):
     ) -> Iterator[str]:
         """Like :meth:`generate`, yielding text pieces as they are produced."""
 
+    def score_tokens(
+        self, loaded: LoadedModel, messages: Messages, token_ids: list[int]
+    ) -> TokenScores | None:
+        """Score ``token_ids`` as the reply to ``messages`` (teacher forcing). ``None`` when
+        this backend can't; callers report the measure as not available."""
+        return None
+
     @abstractmethod
     def artifact_format(self) -> str: ...
 
@@ -170,8 +188,12 @@ class TrainingBackend(ABC):
         model_dir: Path,
         adapter_path: Path,
         out_dir: Path,
+        *,
+        dequantize: bool = False,
     ) -> MergeResult:
-        """Write a standalone model (base + adapter merged, with tokenizer) to ``out_dir``."""
+        """Write a standalone model (base + adapter merged, with tokenizer) to ``out_dir``.
+        With ``dequantize`` the weights are saved unquantized even if the base was quantized
+        (GGUF export needs that)."""
 
 
 class MergeResult(BaseModel):

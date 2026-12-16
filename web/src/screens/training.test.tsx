@@ -247,7 +247,7 @@ describe("Preflight", () => {
     });
     wrap(<Preflight />);
     expect(await screen.findByText("1 check failed. Fix it before training.")).toBeInTheDocument();
-    expect(sent).toEqual({ saved_name: "cfg", saved_version: 1, allow_download: false });
+    expect(sent).toEqual({ saved_name: "cfg", saved_version: 1, allow_download: false, then_evaluate: false });
     const checks = screen.getByRole("list", { name: "Preflight checks" });
     expect(within(checks).getByText("fail")).toBeInTheDocument();
     expect(within(checks).getByText("What to do: Use a model of about 1B parameters or less on CPU.")).toBeInTheDocument();
@@ -275,7 +275,25 @@ describe("Preflight", () => {
     expect(start).toBeEnabled();
     await userEvent.click(start);
     expect(await screen.findByText("The model is in use by job_x.")).toBeInTheDocument(); // global error banner
-    expect(started).toEqual({ saved_name: "cfg", saved_version: null, allow_download: false });
+    expect(started).toEqual({ saved_name: "cfg", saved_version: null, allow_download: false, then_evaluate: false });
+  });
+
+  it("can ask for the evaluation answers to follow the training", async () => {
+    let started: unknown = null;
+    mockServer({
+      ...ROUTES,
+      "GET /api/configs": SAVED,
+      "POST /api/preflight": preflightResult(true),
+      "POST /api/runs": (_url: URL, body: string) => {
+        started = JSON.parse(body);
+        return { body: { run_id: "run_2", job: { id: "job_2" } } };
+      },
+    });
+    wrap(<Preflight />);
+    await screen.findByRole("button", { name: "Start training" });
+    await userEvent.click(screen.getByRole("checkbox", { name: /generate the evaluation answers too/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Start training" }));
+    await waitFor(() => expect(started).toMatchObject({ saved_name: "cfg", then_evaluate: true }));
   });
 
   it("opens the run monitor once the run starts", async () => {

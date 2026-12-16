@@ -16,6 +16,7 @@ EXTENSIONS = {
     ".md": SourceFormat.MARKDOWN,
     ".markdown": SourceFormat.MARKDOWN,
     ".txt": SourceFormat.TXT,
+    ".jsonl": SourceFormat.JSONL,
 }
 _CHUNK = 1 << 20
 

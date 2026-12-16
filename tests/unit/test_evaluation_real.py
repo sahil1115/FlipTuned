@@ -88,11 +88,14 @@ def test_tiny_cpu_evaluation_with_synthetic_judgements(tmp_path: Path) -> None:
             home=str(home), path=outcome.review_sheet, run_id=start.run_id
         )
     )
-    assert sum(imported.recorded.values()) == 14
+    # 14 test items plus 2 consistency repeats (A and B swapped), which don't count as judged.
+    assert len(rows) == 16 and sum(imported.recorded.values()) == 16
     score = evaluation.score_evaluation(
         evaluation.ScoreRequest(home=str(home), evaluation_id=outcome.evaluation_id)
     )
     assert score.judged == 14 and score.review_coverage == 1.0
+    assert score.consistency is not None
+    assert score.consistency.repeats == 2 and score.consistency.compared == 2
     assert score.verdict == "inconclusive"  # 14 < 50 test items
     verdict = json.loads((folder / "verdict.json").read_text(encoding="utf-8"))
     assert verdict["inputs"]["judged"] == 14

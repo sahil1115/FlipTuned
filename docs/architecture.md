@@ -31,7 +31,7 @@ CLI (Typer) ──────────────────────�
 | `jobs/` | Job runner, worker entry point, model lock, cancel markers, reconciliation |
 | `platform/` | All OS-specific code: detection, detached processes, liveness, stop, keep-awake, paths |
 | `config/` | Config models (ingest, dataset, train, evaluate, export) and presets |
-| `ingestion/`, `records/`, `privacy/` | Reading CSV/XLSX/MD/TXT into records; quality flags; the secret scanner |
+| `ingestion/`, `records/`, `privacy/` | Reading CSV/XLSX/JSONL/MD/TXT into records; quality flags; the secret scanner |
 | `dataset/` | Dedup, grouping, split, token-length check, manifest |
 | `models/` | The model catalog, Hugging Face cache access (offline by default), tokenizers |
 | `training/` | The `TrainingBackend` interface, the `hf_peft` and `mlx` backends, chat-template tests |

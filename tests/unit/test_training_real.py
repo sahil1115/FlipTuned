@@ -177,6 +177,16 @@ def _train_method(tmp_path: Path, method_config: dict, dataset_extra: dict | Non
     return jobs_service.job_result(str(home), start.job.id, training_service.TrainOutcome).result
 
 
+@pytest.mark.tiny
+def test_neftune_and_loraplus_training_job(tmp_path: Path) -> None:
+    options = {"hf_peft": {"neftune_noise_alpha": 5.0, "loraplus_lr_ratio": 16.0}}
+    result = _train_method(tmp_path, {"training": {**options, "max_epochs": 1}})
+    assert result.status == "completed" and result.adapter_path
+    args = json.loads(Path(result.backend_config).read_text(encoding="utf-8"))
+    assert args["sft_config"]["neftune_noise_alpha"] == 5.0
+    assert args["loraplus_lr_ratio"] == 16.0 and isinstance(args["lora_config"], dict)
+
+
 @pytest.mark.slow
 def test_kto_training_job(tmp_path: Path) -> None:
     """Phase 7: never run on the development machine (unit tests only); for others to run."""

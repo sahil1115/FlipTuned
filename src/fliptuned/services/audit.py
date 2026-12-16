@@ -27,6 +27,8 @@ _FORMAT_OF = {
     ExtractionMethod.MARKDOWN_BLOCK: "md",
     ExtractionMethod.TEXT_DELIMITERS: "txt",
     ExtractionMethod.TEXT_BLOCK: "txt",
+    ExtractionMethod.JSONL_KEY_MAPPING: "jsonl",
+    ExtractionMethod.JSONL_MESSAGES: "jsonl",
 }
 
 
@@ -206,6 +208,10 @@ class ProcessedAuditResult(BaseModel):
     largest_group_share: float = Field(description="Share of included examples.")
     excluded: dict[str, int]
     duplicates: int
+    near_duplicates: int = Field(
+        default=0,
+        description="Pairs of reworded questions, listed in near_duplicates.json (builder 3+).",
+    )
     warnings: list[BuildWarning]
 
 
@@ -242,5 +248,6 @@ def run_processed_audit(request: ProcessedAuditRequest) -> ProcessedAuditResult:
         largest_group_share=manifest.groups.largest_share,
         excluded=c.excluded,
         duplicates=c.duplicates,
+        near_duplicates=c.near_duplicates,
         warnings=manifest.warnings,
     )

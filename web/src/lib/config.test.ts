@@ -188,4 +188,23 @@ describe("fine-tuning techniques", () => {
     expect(validateTrainingForm({ ...base, method: "kto" }, fields, "mlx").technique).toContain("Apple Silicon");
     expect(validateTrainingForm({ ...base, method: "kto" }, fields, "hf_peft").technique).toBeUndefined();
   });
+
+  it("offers NEFTune and LoRA+ under Advanced, never on MLX, and NEFTune not with GRPO", () => {
+    const neftune = "training.hf_peft.neftune_noise_alpha";
+    const loraplus = "training.hf_peft.loraplus_lr_ratio";
+    expect(field(neftune)).toMatchObject({ kind: "number", nullable: true, exclusiveMinimum: 0, maximum: 50 });
+    expect(field(loraplus)).toMatchObject({ kind: "number", nullable: true, exclusiveMinimum: 1 });
+    expect(field(loraplus).description).toContain("LoRA+");
+    const paths = (form: typeof base) => advancedFields(fields, form).map((f) => f.path);
+    expect(paths(base)).toEqual(expect.arrayContaining([neftune, loraplus]));
+    expect(paths({ ...base, method: "grpo" })).not.toContain(neftune);
+    const set = { ...base, overrides: { [neftune]: "5", [loraplus]: "16" } };
+    expect(trainConfig(set, fields)).toMatchObject({ training: { hf_peft: { neftune_noise_alpha: 5, loraplus_lr_ratio: 16 } } });
+    expect(trainConfig({ ...set, method: "grpo" }, fields)).not.toHaveProperty("training.hf_peft.neftune_noise_alpha");
+    const onMac = validateTrainingForm(set, fields, "mlx");
+    expect(onMac[neftune]).toContain("Apple Silicon");
+    expect(onMac[loraplus]).toContain("Apple Silicon");
+    expect(validateTrainingForm(set, fields, "hf_peft")[neftune]).toBeUndefined();
+    expect(validateTrainingForm({ ...set, overrides: { [loraplus]: "1" } }, fields, "hf_peft")[loraplus]).toBeDefined();
+  });
 });

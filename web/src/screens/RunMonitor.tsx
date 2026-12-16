@@ -135,7 +135,7 @@ function Monitor({ runId }: { runId: string }) {
     onError: report,
   });
   const resume = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/runs/{run_id}/resume", { params: { path: { run_id: runId } }, body: { allow_download: false } })),
+    mutationFn: () => unwrap(api.POST("/api/runs/{run_id}/resume", { params: { path: { run_id: runId } }, body: { allow_download: false, then_evaluate: false } })),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["monitor", runId] });
       void client.invalidateQueries({ queryKey: ["jobs"] });

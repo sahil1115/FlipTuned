@@ -55,6 +55,9 @@ class TrainBody(BaseModel):
     saved_version: int | None = Field(default=None, ge=1)
     config: dict[str, Any] | None = Field(default=None, description="Or the config itself.")
     allow_download: bool = Field(default=False, description="Download model files if missing.")
+    then_evaluate: bool = Field(
+        default=False, description="Start generating the evaluation answers when training ends."
+    )
 
 
 def _train_request(payload: TrainBody, request: Request) -> training.TrainRequest:
@@ -63,7 +66,12 @@ def _train_request(payload: TrainBody, request: Request) -> training.TrainReques
         config=payload.config, saved_name=payload.saved_name, saved_version=payload.saved_version
     )
     path = configs.materialize_config(home, "train", source)
-    return training.TrainRequest(config_path=path, home=home, allow_download=payload.allow_download)
+    return training.TrainRequest(
+        config_path=path,
+        home=home,
+        allow_download=payload.allow_download,
+        then_evaluate=payload.then_evaluate,
+    )
 
 
 @router.post("/preflight", response_model=PreflightResult)
@@ -94,12 +102,18 @@ def run_monitor(run_id: str, request: Request):
 
 class ResumeBody(BaseModel):
     allow_download: bool = False
+    then_evaluate: bool = Field(
+        default=False, description="Start generating the evaluation answers when training ends."
+    )
 
 
 @router.post("/runs/{run_id}/resume", response_model=training.TrainStart)
 def resume(run_id: str, payload: ResumeBody, request: Request):
     resume_request = training.ResumeRequest(
-        home=home_of(request), run_id=run_id, allow_download=payload.allow_download
+        home=home_of(request),
+        run_id=run_id,
+        allow_download=payload.allow_download,
+        then_evaluate=payload.then_evaluate,
     )
     return training.resume_run(resume_request, detach=True)
 
@@ -131,6 +145,10 @@ def retrain_run(run_id: str, payload: RetrainBody, request: Request):
 
 class ExportBody(BaseModel):
     merge: bool = Field(default=False, description="Also build a merged standalone model.")
+    gguf: export.GgufChoice | None = Field(
+        default=None,
+        description="Also write a GGUF file with an Ollama Modelfile (implies merge).",
+    )
     allow_download: bool = False
 
 
@@ -140,6 +158,7 @@ def start_export(run_id: str, payload: ExportBody, request: Request):
         home=home_of(request),
         run_id=run_id,
         merge=payload.merge,
+        gguf=payload.gguf.value if payload.gguf else None,
         allow_download=payload.allow_download,
     )
     return export.export_run(export_request, detach=True)

@@ -65,7 +65,12 @@ def render_report(
         f"{meta['model']['revision'][:12]}) on {meta['backend']}/{meta['device']} "
         f"({meta['precision']})",
         f"- Decoding: greedy, at most {meta['generation']['max_new_tokens']} new tokens; "
-        "the same system prompt for both models",
+        + (
+            "the base model with your own system prompt, the fine-tuned model with the "
+            "training one (fine-tuning vs prompting)"
+            if meta.get("base_prompt") == "custom"
+            else "the same system prompt for both models"
+        ),
         f"- Base answers: baseline `{meta['baseline_id']}`"
         + (" (reused)" if meta.get("baseline_reused") else " (generated now)"),
         "",
@@ -77,6 +82,8 @@ def render_report(
     if evidence_level != "standard":
         out += [WEAKER_EVIDENCE, ""]
     out += [f"- {r}" for r in verdict.reasons] or ["- Every criterion is met."]
+    if verdict.evidence_hint is not None:
+        out += ["", f"More evidence: {verdict.evidence_hint.message}"]
     out += [
         "",
         "## Inputs to the verdict",
@@ -98,6 +105,11 @@ def render_report(
         f"- Fine-tuned wins: {m.wins}; base wins: {m.losses}; ties: {m.ties}",
         f"- Exact two-sided sign test on {m.wins + m.losses} non-tied pairs: p = {m.sign_test_p:.4g}",
         win_rate_line(m.wins, m.losses),
+        *(
+            [f"- Judging consistency: {m.consistency.message}"]
+            if m.consistency is not None and m.consistency.message
+            else []
+        ),
         "- Judgements by origin: "
         + (", ".join(f"{k} {v}" for k, v in m.judgements_by_origin.items()) or "none yet"),
         "",

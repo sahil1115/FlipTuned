@@ -160,3 +160,38 @@ describe("Review triage", () => {
     await waitFor(() => expect(records[0]?.status).toBe("approved"));
   });
 });
+
+describe("Review duplicate clusters", () => {
+  it("explains a reworded-copy cluster and narrows the list to it, then back", async () => {
+    const clusterOf: Record<string, [string, string] | undefined> = { qa_001: ["dup_abc", "near"], qa_003: ["dup_abc", "near"] };
+    const all = ["qa_001", "qa_002", "qa_003"];
+    const calls = mockServer({
+      "GET /api/sources": [{ id: "src_1", name: "faq", status: "ingested" }],
+      "POST /api/records/search": (_url: URL, sent: string) => {
+        const body = JSON.parse(sent) as { filter: { duplicate_cluster: string | null } };
+        const found = all.filter((id) => !body.filter.duplicate_cluster || clusterOf[id]?.[0] === body.filter.duplicate_cluster);
+        const items = found.map((id) => ({
+          ...item({ record_id: id, status: "pending_review" }),
+          duplicate_cluster: clusterOf[id]?.[0] ?? null,
+          duplicate_kind: clusterOf[id]?.[1] ?? null,
+        }));
+        return { body: { total: found.length, offset: 0, items, by_status: { pending_review: found.length } } };
+      },
+    });
+    wrap(<Review />);
+    await screen.findByRole("region", { name: "Records (3)" });
+    await userEvent.keyboard("j");
+    const detail = openRecord();
+    expect(await within(detail).findByText(/Similar questions: other records are worded almost the same/)).toBeInTheDocument();
+
+    await userEvent.click(within(detail).getByRole("button", { name: "Show only this cluster" }));
+    expect(await screen.findByRole("region", { name: "Records (2)" })).toBeInTheDocument();
+    const last = calls.filter((c) => c.url === "/api/records/search").at(-1);
+    expect(JSON.parse(last?.body ?? "{}")).toMatchObject({ filter: { duplicate_cluster: "dup_abc" } });
+    expect(screen.getByText("Showing one duplicate cluster")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all again" }));
+    expect(await screen.findByRole("region", { name: "Records (3)" })).toBeInTheDocument();
+    expect(screen.queryByText("Showing one duplicate cluster")).not.toBeInTheDocument();
+  });
+});

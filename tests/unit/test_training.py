@@ -24,6 +24,7 @@ from fliptuned.training.backends.base import ADAPTER_MARKER, TrainSpec
 from fliptuned.training.backends.hf_peft_backend import (
     latest_checkpoint,
     lora_config_kwargs,
+    loraplus,
     sft_config_kwargs,
 )
 from fliptuned.training.backends.mlx_backend import mlx_lora_config
@@ -194,6 +195,57 @@ def test_rslora_is_peft_only(built_home: Path) -> None:
     result = _preflight(built_home, config, probe=profiles.mac_m1)
     assert result.selection is not None and result.selection.backend is Backend.MLX
     assert _status(result)["lora"] == "fail"
+
+
+def test_neftune_and_loraplus(built_home: Path, tmp_path: Path) -> None:
+    import torch
+    from peft import LoraConfig
+    from pydantic import ValidationError
+
+    options = {"hf_peft": {"neftune_noise_alpha": 5.0, "loraplus_lr_ratio": 16.0}}
+    config = _config(training=options)
+    training = resolve_training(config, Backend.HF_PEFT)
+    args = sft_config_kwargs(training, CPU, tmp_path)
+    assert args["neftune_noise_alpha"] == 5.0
+    plain = sft_config_kwargs(resolve_training(_config(), Backend.HF_PEFT), CPU, tmp_path)
+    assert "neftune_noise_alpha" not in plain
+
+    class Small(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.proj = torch.nn.Linear(8, 8)
+
+        def forward(self, x):
+            return self.proj(x)
+
+    peft_config = LoraConfig(r=2, lora_alpha=4, target_modules=["proj"])
+    model, left, (optimizer, scheduler) = loraplus(Small(), peft_config, training, cuda=False)
+    assert left is None and scheduler is None
+    lr = training.learning_rate
+    groups = {
+        name.split(".")[-3]: group["lr"]
+        for group in optimizer.param_groups
+        for name, param in model.named_parameters()
+        if any(param is q for q in group["params"])
+    }
+    assert groups == {"lora_A": lr, "lora_B": lr * 16}
+    assert all(g["weight_decay"] == 0.0 for g in optimizer.param_groups)
+
+    for bad, match in (
+        ({"backend": "mlx", "training": options}, "not available on MLX"),
+        (
+            {"method": "grpo", "training": {"hf_peft": {"neftune_noise_alpha": 5.0}}},
+            "supervised training",
+        ),
+        ({"training": {"hf_peft": {"loraplus_lr_ratio": 1.0}}}, "greater than 1"),
+    ):
+        with pytest.raises(ValidationError, match=match):
+            TrainConfig.model_validate({"name": "m", "model": {"catalog_id": "tiny-qwen2"}, **bad})
+    on_mac = _config(model={"catalog_id": "qwen2.5-coder-0.5b"}, training=options)
+    result = _preflight(built_home, on_mac, probe=profiles.mac_m1)
+    assert result.selection is not None and result.selection.backend is Backend.MLX
+    assert _status(result)["hf_peft_options"] == "fail"
+    assert "hf_peft_options" not in _status(_preflight(built_home, config))
 
 
 # --------------------------------------------------------------------------- preflight
@@ -610,3 +662,39 @@ def test_start_creates_run_and_resume_rules(
         training_service.resume_run(
             training_service.ResumeRequest(home=home, run_id="run_x"), detach=False
         )
+
+
+def test_then_evaluate_is_stored_as_the_jobs_follow_up(
+    built_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fliptuned.config.app_home import AppPaths
+    from fliptuned.registry import repositories
+    from fliptuned.registry.db import connect
+
+    monkeypatch.setattr(preflight_service, "default_probe", profiles.linux_cpu)
+    home = str(built_home)
+
+    def params(job_id: str) -> dict:
+        with connect(AppPaths(built_home).db) as conn:
+            return json.loads(repositories.get_job(conn, job_id)["params_json"])["params"]
+
+    plain = training_service.start_training(
+        training_service.TrainRequest(config_path=str(SAMPLE_TRAIN), home=home), detach=False
+    )
+    assert "then" not in params(plain.job.id)
+    from fliptuned.services import jobs as jobs_service
+
+    jobs_service.cancel_job(
+        jobs_service.CancelJobRequest(home=home, job_id=plain.job.id, timeout=0)
+    )
+    chained = training_service.start_training(
+        training_service.TrainRequest(
+            config_path=str(SAMPLE_TRAIN), home=home, then_evaluate=True, allow_download=False
+        ),
+        detach=False,
+    )
+    assert params(chained.job.id)["then"] == {
+        "type": "evaluate",
+        "run_id": chained.run_id,
+        "allow_download": False,
+    }

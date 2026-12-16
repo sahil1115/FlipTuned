@@ -4,6 +4,7 @@ import { ApiError, captureToken, toApiError, TOKEN_KEY, unwrap } from "../api/cl
 import { parseSse } from "../api/sse";
 import { splitFences } from "../components/CodeText";
 import { DEFAULT_FORM, datasetConfig, parseTaskInstructions, validateDatasetForm } from "./datasetForm";
+import { extraQuestionsError, MAX_EXTRA_QUESTION_CHARS, splitQuestions } from "./evaluationForm";
 import { buildIngestConfig, initialMapping, joinPath, validateMapping, validateSourceName } from "./ingest";
 
 describe("token", () => {
@@ -166,6 +167,30 @@ describe("dataset task instructions and KTO", () => {
       multitask: { task_instructions: { sql: "Answer with SQL." } },
       preference: { kto_undesirable_from_rejected: true },
     });
+    expect(used.preference).not.toHaveProperty("kto_undesirable_from_evaluations");
+    expect(datasetConfig({ ...base, ktoFromRejected: true, ktoEvaluations: ["ev_1"] }).preference).toEqual({
+      kto_undesirable_from_rejected: true,
+      kto_undesirable_from_evaluations: ["ev_1"],
+    });
     expect(validateDatasetForm({ ...base, taskInstructions: "bad" }).taskInstructions).toContain("Line 1");
+  });
+});
+
+describe("extra test questions", () => {
+  it("splits at lines holding only ---, keeping blank lines and code inside a question", () => {
+    expect(splitQuestions("")).toEqual([]);
+    expect(splitQuestions("---\nOne?\n\n```py\nx = 1\n```\n  ---  \r\nTwo?\n---\n---")).toEqual([
+      "One?\n\n```py\nx = 1\n```",
+      "Two?",
+    ]);
+    expect(splitQuestions("a --- b\n----\nc")).toEqual(["a --- b\n----\nc"]);
+  });
+
+  it("checks the limits the server enforces", () => {
+    expect(extraQuestionsError(["ok"])).toBeNull();
+    expect(extraQuestionsError(["ok", "x".repeat(MAX_EXTRA_QUESTION_CHARS + 1)])).toBe(
+      `Question 2 is longer than ${MAX_EXTRA_QUESTION_CHARS} characters.`,
+    );
+    expect(extraQuestionsError(Array(501).fill("q"))).toBe("At most 500 questions.");
   });
 });

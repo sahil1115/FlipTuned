@@ -13,6 +13,8 @@ export interface DatasetForm {
   overwrite: boolean;
   taskInstructions: string; // "category: instruction" per line
   ktoFromRejected: boolean;
+  /** Evaluations whose lost blind-review answers become KTO undesirable examples. */
+  ktoEvaluations: string[];
 }
 
 export const DEFAULT_FORM: DatasetForm = {
@@ -28,6 +30,7 @@ export const DEFAULT_FORM: DatasetForm = {
   overwrite: false,
   taskInstructions: "",
   ktoFromRejected: false,
+  ktoEvaluations: [],
 };
 
 export type FormErrors = Partial<Record<keyof DatasetForm | "split", string>>;
@@ -80,6 +83,13 @@ export function datasetConfig(form: DatasetForm): Record<string, unknown> {
     max_seq_length: form.maxSeqLength,
     // Only when used, so a default build keeps its dataset ID.
     ...(Object.keys(tasks).length ? { multitask: { task_instructions: tasks } } : {}),
-    ...(form.ktoFromRejected ? { preference: { kto_undesirable_from_rejected: true } } : {}),
+    ...(form.ktoFromRejected || form.ktoEvaluations.length
+      ? {
+          preference: {
+            ...(form.ktoFromRejected ? { kto_undesirable_from_rejected: true } : {}),
+            ...(form.ktoEvaluations.length ? { kto_undesirable_from_evaluations: form.ktoEvaluations } : {}),
+          },
+        }
+      : {}),
   };
 }

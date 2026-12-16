@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from fliptuned.config.app_home import AppPaths
 from fliptuned.jobs.state import JobType
 from fliptuned.jobs.worker import JobContext
 
@@ -81,4 +82,24 @@ HANDLERS: dict[JobType, Callable[[JobContext], dict[str, Any]]] = {
     JobType.INGEST: _ingest,
     JobType.BUILD_DATASET: _build_dataset,
     JobType.SELFTEST: _selftest,
+}
+
+
+def _evaluate_after(paths: AppPaths, then: dict[str, Any], detach: bool) -> dict[str, Any]:
+    from fliptuned.services.evaluation import EvaluateRequest, start_evaluation
+
+    start = start_evaluation(
+        EvaluateRequest(
+            home=str(paths.home),
+            run_id=then["run_id"],
+            allow_download=bool(then.get("allow_download", False)),
+        ),
+        detach=detach,
+    )
+    return {"job_id": start.job.id, "evaluation_id": start.evaluation_id}
+
+
+# Jobs a finished job can start next (``params["then"] = {"type": ..., ...}``).
+FOLLOW_UPS: dict[str, Callable[[AppPaths, dict[str, Any], bool], dict[str, Any]]] = {
+    "evaluate": _evaluate_after,
 }

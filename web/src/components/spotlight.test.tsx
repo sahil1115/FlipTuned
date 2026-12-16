@@ -202,6 +202,7 @@ describe("judging on the dashboard", () => {
     updated_at: "2026-12-11T10:00:00+00:00",
     total: 2,
     judged: 0,
+    base_wins: 0,
     ...over,
   });
   const pair = (n: number) => ({
@@ -210,7 +211,7 @@ describe("judging on the dashboard", () => {
     position: n,
     category: "python",
     question: `Question ${n}?`,
-    reference: "The approved answer",
+    reference: n === 2 ? null : "The approved answer", // pair 2: one of your own extra questions
     answer_a: `First answer ${n}`,
     answer_b: `Second answer ${n}`,
     judgement: null,
@@ -247,6 +248,7 @@ describe("judging on the dashboard", () => {
     wrap(<ModelSpotlight />);
     const card = await screen.findByRole("region", { name: "Judge the answers" });
     expect(await within(card).findByText("Question 1?")).toBeInTheDocument();
+    expect(within(card).getByText("Approved answer (reference)")).toBeInTheDocument();
     expect(within(card).getByRole("region", { name: "Answer A" })).toHaveTextContent("First answer 1");
     expect(within(card).getByRole("status")).toHaveTextContent("0 of 2 judged");
     expect(within(card).getByRole("link", { name: "Open the full review" })).toHaveAttribute("href", "#/evaluation?run=run_new&eval=ev_1");
@@ -254,6 +256,8 @@ describe("judging on the dashboard", () => {
     await userEvent.click(within(card).getByRole("button", { name: /A is better/ }));
     expect(await within(card).findByText("Question 2?")).toBeInTheDocument();
     expect(judged).toEqual([{ item_id: "item_1", judgement: "A" }]);
+    expect(within(card).getByText(/Your own question: there's no approved answer/)).toBeInTheDocument();
+    expect(within(card).queryByText("Approved answer (reference)")).toBeNull();
 
     // Keys only judge while focus is inside the card.
     (document.activeElement as HTMLElement | null)?.blur();

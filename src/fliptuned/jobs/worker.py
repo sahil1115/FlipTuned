@@ -28,6 +28,7 @@ from fliptuned.jobs.events import EventWriter
 from fliptuned.jobs.state import KEEP_AWAKE_TYPES, JobStatus, JobType, allowed_from
 from fliptuned.platform import keepawake
 from fliptuned.platform.detect import current_os
+from fliptuned.platform.paths import replace_file
 from fliptuned.platform.process import handle_for_pid
 from fliptuned.registry import repositories
 from fliptuned.registry.db import connect
@@ -111,7 +112,9 @@ def _keep_awake(job_type: JobType, events: EventWriter) -> Iterator[None]:
 
 
 def _write_json(path: Path, data: Any) -> None:
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    replace_file(tmp, path)
 
 
 def _log_unexpected(path: Path, exc: BaseException) -> None:
@@ -149,7 +152,8 @@ def execute(
         if job is None:
             raise FlipTunedError(f"No job {job_id}.")
         job_type = JobType(job["type"])
-        params = json.loads(job["params_json"] or "{}").get("params", {})
+        envelope = json.loads(job["params_json"] or "{}")
+        params = envelope.get("params", {})
         with conn:
             started = repositories.transition_job(
                 conn,
@@ -224,11 +228,41 @@ def execute(
             )
         lock.release(conn, job_id)
         status = final if moved else JobStatus(repositories.get_job(conn, job_id)["status"])
+    if moved and final is JobStatus.SUCCEEDED and params.get("then"):
+        # After the lock is released, so the follow-up (which may need it) can take it.
+        follow_up = _start_follow_up(
+            paths, params["then"], detach=bool(envelope.get("detached")), log=folder / LOG_FILE
+        )
+        events.emit("follow_up", follow_up=follow_up)
+        if result is not None:
+            _write_json(folder / RESULT_FILE, {**result, "follow_up": follow_up})
     if moved:
         events.emit("status", status=final.value, error=error)
     if interrupted:
         raise KeyboardInterrupt
     return status
+
+
+def _start_follow_up(
+    paths: AppPaths, then: dict[str, Any], *, detach: bool, log: Path
+) -> dict[str, Any]:
+    """Start the job a finished job asked for (e.g. evaluate after train). It runs as its own
+    job: detached if this one was, otherwise queued for the caller to run inline. A failure to
+    start is reported, never raised: the finished job stays succeeded."""
+    from fliptuned.jobs.handlers import FOLLOW_UPS
+
+    kind = str(then.get("type"))
+    try:
+        return {"type": kind, "detached": detach, **FOLLOW_UPS[kind](paths, then, detach)}
+    except FlipTunedError as exc:
+        return {"type": kind, "error": exc.message, "hint": exc.hint}
+    except Exception as exc:  # noqa: BLE001 - reported in the result, details in the log
+        _log_unexpected(log, exc)
+        return {
+            "type": kind,
+            "error": f"Could not start the follow-up job ({type(exc).__name__}).",
+            "hint": f"See the job log: {log}",
+        }
 
 
 def main(argv: list[str] | None = None) -> int:

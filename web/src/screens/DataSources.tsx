@@ -196,12 +196,12 @@ function Upload({ onScanned }: { onScanned: (scan: Schemas["ScanResult"]) => voi
         <Field label="Data source name" htmlFor="upload-name" error={nameError}>
           <input id="upload-name" className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Files" htmlFor="upload-files" hint="CSV, XLSX, Markdown or TXT. Copied into the app home.">
+        <Field label="Files" htmlFor="upload-files" hint="CSV, XLSX, JSONL, Markdown or TXT. Copied into the app home.">
           <input
             id="upload-files"
             type="file"
             multiple
-            accept=".csv,.xlsx,.md,.txt"
+            accept=".csv,.xlsx,.jsonl,.md,.txt"
             className="block text-sm"
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
           />
@@ -213,6 +213,8 @@ function Upload({ onScanned }: { onScanned: (scan: Schemas["ScanResult"]) => voi
     </Card>
   );
 }
+
+const isJsonl = (path: string) => path.toLowerCase().endsWith(".jsonl");
 
 function ScanAndIngest({ scan }: { scan: Schemas["ScanResult"] }) {
   const [name, setName] = useState(scan.name);
@@ -278,8 +280,16 @@ function ScanAndIngest({ scan }: { scan: Schemas["ScanResult"] }) {
         />
       ))}
       {(scan.text_files?.length ?? 0) > 0 && (
-        <Card title="Markdown and text files">
-          <p className="mb-1 text-sm">Q&A pairs are read with the standard delimiters (Q: / A:).</p>
+        <Card title="Files read without a column mapping">
+          {(scan.text_files ?? []).some((f) => !isJsonl(f)) && (
+            <p className="mb-1 text-sm">Markdown and text files: Q&A pairs are read with the standard delimiters (Q: / A:).</p>
+          )}
+          {(scan.text_files ?? []).some(isJsonl) && (
+            <p className="mb-1 text-sm">
+              JSONL chat files: on each line, the user message is the question and the assistant message is the answer.
+              System messages are ignored.
+            </p>
+          )}
           <ul className="ml-4 list-disc text-sm">
             {(scan.text_files ?? []).map((f) => (
               <li key={f}>{f}</li>

@@ -12,3 +12,11 @@ generation:
   max_new_tokens: 512
 include_regression_set: true
 review_seed: 1234
+consistency_repeats: 3  # pairs shown again, A and B swapped, to check your judging
+# Compare against the base model given your own system prompt (optional): does fine-tuning beat
+# simply prompting the base model well? The fine-tuned model keeps the training prompt.
+# base_system_prompt: "Answer like our team: ..."
+# Your own test questions, without answers (optional). Both models answer them and they join the
+# blind review and the verdict, in category 'extra'. Questions already in the dataset are refused.
+extra_questions: []
+#  - How should I profile a slow PostgreSQL query, step by step?

@@ -37,6 +37,7 @@ from fliptuned.training.backends.base import (
     LoadedModel,
     MergeResult,
     Messages,
+    TokenScores,
     TrainHooks,
     TrainingBackend,
     TrainResult,
@@ -80,7 +81,9 @@ def sft_config_kwargs(
     """
     precision = Precision(selection.precision)
     qlora_bf16 = precision is Precision.QLORA_4BIT and bf16_supported
+    neftune = training.hf_peft.neftune_noise_alpha
     return {
+        **({"neftune_noise_alpha": neftune} if neftune is not None else {}),
         "output_dir": str(output_dir),
         "num_train_epochs": training.max_epochs,
         "per_device_train_batch_size": training.batch_size,
@@ -160,7 +163,10 @@ def kto_rows(
     if not bad:
         raise ConfigError(
             "The dataset has no undesirable examples for KTO.",
-            hint="Rebuild it with preference.kto_undesirable_from_rejected: true.",
+            hint=(
+                "Rebuild it with preference.kto_undesirable_from_rejected: true or "
+                "preference.kto_undesirable_from_evaluations."
+            ),
         )
     rows = good + bad
     random.Random(spec.training.seed).shuffle(rows)  # sequential sampling: shuffle once, here
@@ -226,6 +232,28 @@ def use_one_gpu(args: Any) -> None:
     _ = args.device  # runs _setup_devices (cached), which sets _n_gpu from the visible GPUs
     if args.n_gpu > 1:
         args._n_gpu = 1
+
+
+def loraplus(model: Any, peft_config: Any, training: Any, *, cuda: bool) -> tuple[Any, None, Any]:
+    """LoRA+ (Hayou et al., 2024): wrap the model in its LoRA adapter here, not in the trainer,
+    and build an AdamW whose B matrices get ``loraplus_lr_ratio`` times the learning rate
+    (``peft.optimizers.create_loraplus_optimizer``; weight decay 0, as the Trainer's default).
+    Returns ``(model, None, (optimizer, None))``: the trainer then makes its scheduler on it."""
+    import torch
+    from peft import get_peft_model
+    from peft.optimizers import create_loraplus_optimizer
+
+    if peft_config is not None:
+        model = get_peft_model(model, peft_config)
+    if cuda:
+        trainable_in_fp32(model)  # before the optimizer holds the weights
+    optimizer = create_loraplus_optimizer(
+        model,
+        torch.optim.AdamW,
+        lr=training.learning_rate,
+        loraplus_lr_ratio=training.hf_peft.loraplus_lr_ratio,
+    )
+    return model, None, (optimizer, None)
 
 
 def trainable_in_fp32(model: Any) -> int:
@@ -397,8 +425,11 @@ class HfPeftBackend(TrainingBackend):
         model_dir: Path,
         adapter_path: Path,
         out_dir: Path,
+        *,
+        dequantize: bool = False,
     ) -> MergeResult:
-        """PEFT ``merge_and_unload`` into the unquantized base, saved as safetensors.
+        """PEFT ``merge_and_unload`` into the unquantized base, saved as safetensors. The result
+        is always unquantized, so ``dequantize`` changes nothing here.
 
         A QLoRA adapter was trained on the 4-bit base; it's merged into the original base in
         bf16/fp16, because merging into 4-bit layers adds rounding errors (PEFT 0.21 warns about
@@ -494,7 +525,27 @@ class HfPeftBackend(TrainingBackend):
             if not stopped and len(new_ids) >= config.max_new_tokens
             else "stop",
             seconds=round(time.perf_counter() - start, 3),
+            token_ids=new_ids,
         )
+
+    def score_tokens(
+        self, loaded: LoadedModel, messages: Messages, token_ids: list[int]
+    ) -> TokenScores | None:
+        import torch
+
+        if not token_ids:
+            return TokenScores(logprobs=[], top_ids=[])
+        encoded, _ = self._inputs(loaded, messages, GenerationConfig(max_new_tokens=len(token_ids)))
+        prompt = encoded["input_ids"]
+        reply = torch.tensor([token_ids], dtype=prompt.dtype, device=prompt.device)
+        ids = torch.cat([prompt, reply], dim=1)
+        with torch.inference_mode():
+            logits = loaded.model(input_ids=ids, attention_mask=torch.ones_like(ids)).logits
+        # The logits at position i predict token i + 1.
+        start = prompt.shape[1] - 1
+        step = logits[0, start : start + len(token_ids)].float().log_softmax(dim=-1)
+        chosen = step.gather(1, reply[0].unsqueeze(1)).squeeze(1)
+        return TokenScores(logprobs=chosen.tolist(), top_ids=step.argmax(dim=-1).tolist())
 
     def stream(
         self, loaded: LoadedModel, messages: Messages, config: GenerationConfig
@@ -613,6 +664,10 @@ class HfPeftBackend(TrainingBackend):
             model = PeftModel.from_pretrained(model, str(spec.init_adapter), is_trainable=True)
         peft_config = None if spec.init_adapter is not None else LoraConfig(**lora_kwargs)
 
+        optimizers: tuple[Any, None] = (None, None)
+        if training.hf_peft.loraplus_lr_ratio is not None:
+            model, peft_config, optimizers = loraplus(model, peft_config, training, cuda=cuda)
+
         kwargs = dict(spec.entry.chat_template_kwargs)
         train_rows = [prompt_completion_row(m, kwargs) for m in _read_messages(spec, "train")]
         order = training_order(
@@ -646,6 +701,7 @@ class HfPeftBackend(TrainingBackend):
                 eval_dataset=Dataset.from_list([{**r, "label": True} for r in valid_rows]),
                 processing_class=tokenizer,
                 peft_config=peft_config,
+                optimizers=optimizers,
                 callbacks=[early_stop, callback],
             )
         elif method == "grpo":
@@ -671,6 +727,7 @@ class HfPeftBackend(TrainingBackend):
                 train_dataset=Dataset.from_list(grpo_rows(spec, order)),
                 processing_class=tokenizer,
                 peft_config=peft_config,
+                optimizers=optimizers,
                 callbacks=[callback],
             )
         else:
@@ -686,6 +743,7 @@ class HfPeftBackend(TrainingBackend):
                 eval_dataset=Dataset.from_list(valid_rows),
                 processing_class=tokenizer,
                 peft_config=peft_config,
+                optimizers=optimizers,
                 callbacks=[early_stop, callback],
             )
         args_path.write_text(
@@ -693,7 +751,10 @@ class HfPeftBackend(TrainingBackend):
                 {
                     "method": method,
                     f"{method}_config": args_kwargs,
-                    "lora_config": lora_kwargs if peft_config is not None else "from init_adapter",
+                    "lora_config": lora_kwargs
+                    if spec.init_adapter is None
+                    else "from init_adapter",
+                    "loraplus_lr_ratio": training.hf_peft.loraplus_lr_ratio,
                     "init_adapter": str(spec.init_adapter) if spec.init_adapter else None,
                 },
                 indent=2,

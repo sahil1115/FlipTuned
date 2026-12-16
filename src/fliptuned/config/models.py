@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a careful technical assistant. Follow the team's answer conventions, "
@@ -50,6 +50,7 @@ class SourceFormat(StrEnum):
     XLSX = "xlsx"
     MARKDOWN = "md"
     TXT = "txt"
+    JSONL = "jsonl"
 
 
 class RecordStatus(StrEnum):
@@ -118,7 +119,12 @@ class SourceSpec(StrictModel):
         description="File format. 'auto' decides from the file extension.",
     )
     columns: ColumnMapping | None = Field(
-        default=None, description="Column mapping for CSV/XLSX files. Required for those formats."
+        default=None,
+        description=(
+            "Column mapping for CSV/XLSX files (required for those). For JSONL files it maps "
+            "keys instead of columns; leave it empty for chat files with 'messages' or "
+            "'prompt'/'completion' on each line."
+        ),
     )
     sheet: str | None = Field(
         default=None, description="XLSX only: the sheet to read. Empty means every sheet."
@@ -144,7 +150,7 @@ class SourceSpec(StrictModel):
     encoding: str = Field(
         default="utf-8",
         description=(
-            "Text encoding of CSV/Markdown/TXT files. Keep 'utf-8' unless the scan reports an "
+            "Text encoding of CSV/JSONL/Markdown/TXT files. Keep 'utf-8' unless the scan reports an "
             "encoding problem (older Windows exports are often 'cp1252')."
         ),
     )
@@ -282,6 +288,19 @@ class DatasetPreference(StrictModel):
             "and records longer than max_seq_length are never used."
         ),
     )
+    kto_undesirable_from_evaluations: list[
+        Annotated[str, StringConstraints(pattern=r"^ev_\w+$")]
+    ] = Field(
+        default_factory=list,
+        max_length=50,
+        description=(
+            "Evaluation IDs whose blind review is used: where the base model's answer was "
+            "judged better, the fine-tuned model's answer becomes an 'undesirable' example for "
+            "KTO. Those questions are moved to train, so they're never test material again; "
+            "the test set gets smaller. Losing answers with privacy findings, for questions "
+            "that changed, or for records no longer approved are never used."
+        ),
+    )
 
 
 class DatasetConfig(StrictModel):
@@ -312,6 +331,19 @@ class DatasetConfig(StrictModel):
     truncate_long_records: bool = Field(
         default=False,
         description="Cut long examples instead of setting them aside. Truncated answers can teach bad habits.",
+    )
+    near_duplicate_threshold: float | None = Field(
+        default=0.65,
+        gt=0,
+        le=1,
+        description=(
+            "How alike two questions' wording must be (0–1, character overlap) to count as "
+            "near-duplicates: reworded copies, or one template with a word changed. They stay in "
+            "the dataset but share a group, so they land in the same split (unless your own "
+            "group or thread columns say otherwise) and a copy can't make the test set look "
+            "better; they're listed for review. Lower finds more but may join merely similar "
+            "questions. Empty turns this off."
+        ),
     )
     thresholds: DatasetThresholds = Field(
         default_factory=DatasetThresholds, description="Size warnings."
@@ -349,6 +381,26 @@ class HfPeftTrainingOptions(StrictModel):
         default=1.0,
         gt=0,
         description="Largest model, in billions of parameters, allowed to train on CPU. CPU training is very slow.",
+    )
+    neftune_noise_alpha: float | None = Field(
+        default=None,
+        gt=0,
+        le=50,
+        description=(
+            "NEFTune: add random noise to the word embeddings while training (the paper used 5). "
+            "Can make answers to small instruction datasets fuller and more natural; check with "
+            "an evaluation. Empty turns it off. SFT and KTO only; not on MLX."
+        ),
+    )
+    loraplus_lr_ratio: float | None = Field(
+        default=None,
+        gt=1,
+        le=64,
+        description=(
+            "LoRA+: the adapter's B matrices learn this many times faster than its A matrices "
+            "(the paper suggests 16). Often reaches the same loss in fewer steps; lower the "
+            "learning rate if training gets unstable. Empty turns it off. Not on MLX."
+        ),
     )
 
 
@@ -619,6 +671,21 @@ class TrainConfig(StrictModel):
                 "use_rslora is not available on MLX (mlx-lm has no rank-stabilized LoRA); "
                 "turn it off or use backend 'hf_peft'"
             )
+        hf_only = [
+            name
+            for name in ("neftune_noise_alpha", "loraplus_lr_ratio")
+            if getattr(self.training.hf_peft, name) is not None
+        ]
+        if self.backend is Backend.MLX and hf_only:
+            raise ValueError(
+                f"{', '.join(hf_only)} is not available on MLX (mlx-lm has neither); "
+                "turn it off or use backend 'hf_peft'"
+            )
+        if self.method == "grpo" and self.training.hf_peft.neftune_noise_alpha is not None:
+            raise ValueError(
+                "neftune_noise_alpha is for supervised training (methods 'sft' and 'kto'); "
+                "turn it off for 'grpo'"
+            )
         if self.backend is Backend.MLX and self.method != "sft":
             raise ValueError(
                 f"method '{self.method}' needs backend 'hf_peft' "
@@ -713,6 +780,38 @@ class EvaluateConfig(StrictModel):
     review_seed: int = Field(
         default=1234, description="Seed for the hidden A/B order in blind review."
     )
+    consistency_repeats: int = Field(
+        default=3,
+        ge=0,
+        le=10,
+        description=(
+            "Pairs shown a second time at the end of the blind review, with A and B swapped and "
+            "unmarked, to measure how consistent your judging is (at most a fifth of the test "
+            "items). Only the first judgement counts for the verdict. 0 turns this off."
+        ),
+    )
+    base_system_prompt: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "Compare against the base model given this system prompt instead of the training "
+            "one, to see whether fine-tuning beats simply prompting the base model well. The "
+            "fine-tuned model keeps the training prompt. Empty: both use the training prompt."
+        ),
+    )
+    extra_questions: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+    ] = Field(
+        default_factory=list,
+        max_length=500,
+        description=(
+            "Your own test questions, without answers. Both models answer them and they join the "
+            "blind review and the verdict (category 'extra'). They must not repeat or closely "
+            "reword a dataset question."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -743,6 +842,14 @@ class ExportConfig(StrictModel):
     merge: bool = Field(
         default=False,
         description="Also build a standalone model with the adapter merged in. Uses more disk.",
+    )
+    gguf: Literal["none", "f16", "q8_0"] = Field(
+        default="none",
+        description=(
+            "Also write the merged model as one GGUF file with an Ollama Modelfile, for Ollama, "
+            "llama.cpp or LM Studio. 'f16' keeps 16-bit weights; 'q8_0' is about half the size "
+            "with answers that can differ slightly. Implies merge (Qwen2 and Qwen3 models)."
+        ),
     )
     out_dir: str | None = Field(
         default=None, description="Where to write the export. Empty means inside the run folder."

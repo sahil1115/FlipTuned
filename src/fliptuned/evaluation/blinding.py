@@ -44,3 +44,33 @@ def unblind(judgement: Judgement, a_model: Model) -> Outcome:
     if judgement == "A":
         return a_model
     return "base" if a_model == "tuned" else "tuned"
+
+
+# Judging consistency: a few pairs are shown a second time at the end of the review, with A and B
+# swapped and nothing marking them as repeats. Only the first judgement counts for the verdict.
+REPEAT_PREFIX = "rp_"
+
+
+def repeat_id(item_id: str) -> str:
+    return f"{REPEAT_PREFIX}{item_id}"
+
+
+def repeated_item(item_id: str) -> str | None:
+    """The original item of a repeat, or ``None`` for an ordinary item."""
+    return item_id[len(REPEAT_PREFIX) :] if item_id.startswith(REPEAT_PREFIX) else None
+
+
+def pick_repeats(seed: int, evaluation_id: str, item_ids: list[str], count: int) -> list[str]:
+    """``count`` seeded picks from ``item_ids``, kept in their original order."""
+    if count <= 0:
+        return []
+
+    def draw(item_id: str) -> bytes:
+        return hashlib.sha256(f"{seed}\0{evaluation_id}\0repeat\0{item_id}".encode()).digest()
+
+    chosen = set(sorted(item_ids, key=draw)[:count])
+    return [i for i in item_ids if i in chosen]
+
+
+def swapped(model: Model) -> Model:
+    return "base" if model == "tuned" else "tuned"

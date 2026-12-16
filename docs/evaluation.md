@@ -65,6 +65,54 @@ registry, and a later judgement for an item replaces an earlier one:
 - **One pair at a time** (the UI). It always shows the next unreviewed pair, so you can
   stop and come back later.
 
+**Fine-tuning vs a well-prompted base model.** The standard comparison gives both models the
+training system prompt. That shows whether fine-tuning changed the model, not whether you needed
+it: a base model told your conventions might do as well. Set `base_system_prompt` in the evaluate
+config (or tick "Compare with the base model given a system prompt I write" on the Evaluation
+screen) and the base model answers the test items and extra questions with that prompt, while the
+fine-tuned model keeps the training prompt. Then:
+
+- an accepted verdict means fine-tuning beat that prompt on these questions; a rejected or
+  inconclusive one means the prompt may be enough;
+- the general coding prompts keep the training prompt on both sides, because they measure
+  whether fine-tuning made the model worse at general coding;
+- the base answers are cached in a baseline of their own (the prompt's SHA-256 is part of its
+  key), so the standard baseline is untouched;
+- `metadata.json` records `base_prompt: custom` and both prompts' SHA-256; the prompt text itself
+  stays in the evaluation's config, not in the report.
+
+**Your own test questions.** At 100–500 pairs the test split is small. `extra_questions` in the
+evaluate config (or the "Your own test questions" box on the Evaluation screen, questions separated
+by a line holding only `---`) adds questions you write, without answers, up to 500. Both models
+answer them with the same system prompt and greedy decoding; they join the blind review and the
+verdict as test items in category `extra`, after the test split's items. Because they have no
+approved answer:
+
+- the review shows no reference; you judge on what you know;
+- only the automatic checks that need no reference apply (not empty, not cut off, not looping,
+  closed code fences and Python/JSON syntax of any code block); "has a code block" and "code
+  language" are left out;
+- word overlap leaves them out;
+- they never become KTO examples (`kto_undesirable_from_evaluations` skips them: there's no
+  dataset record to attach them to);
+- their base answers aren't stored in the reusable baseline, so they're generated every time.
+
+Before the evaluation starts, each one is compared with every dataset question (train, validation
+and test) and with the other extra questions, using the near-duplicate match from dataset building
+(the dataset's threshold, or 0.65 if it switched the check off). A match is refused with its
+number: a question the model trained on would make its answers look better than they are, and a
+repeated one would count twice. `--limit` cuts only the test split's items.
+
+**Judging consistency.** Blind review is only as good as the judging. By default 3 pairs (at most
+a fifth of the test items; `consistency_repeats`, 0 turns it off) are shown a second time at the
+end of the review, with A and B swapped and nothing marking them as repeats. They're chosen with
+the review seed, so the same evaluation repeats the same pairs. Only your first judgement of a
+pair counts for the verdict, its categories and the KTO losses; the repeats only feed a
+"Judging consistency" line: how many of them got the same result (same winner, or tie both
+times). A changed result usually means a close pair. In the review sheet the repeats are the last
+rows, with item IDs `rp_<original item ID>`; their question is visibly the same, so the check is
+weaker there than in the UI, where pairs come one at a time.
+
 `results.jsonl` in the evaluation folder is *not* blind: it lists each model's answers by name.
 Review from the sheet or the UI, not from that file.
 
@@ -91,6 +139,22 @@ integers. Ties are left out.
 The report also shows the fine-tuned model's **share of non-tied pairs** with a 95% Wilson
 interval, so you can see how large the difference is, not only whether it is significant.
 50% means no difference. The interval is information only; it is not a verdict criterion.
+
+**How much more evidence.** When the verdict isn't `accepted`, the fine-tuned model is ahead, and
+only the amount of evidence stands in the way (too few test items, unreviewed pairs, too few
+pairs with a winner, or a sign test that isn't clear yet), the result adds a "More evidence" line.
+It estimates the fine-tuned model's share of pairs with a winner as (wins + 1) / (decided + 2),
+so 3 wins out of 3 isn't read as "always wins", and gives:
+
+- the fewest pairs with a winner for an 80% chance that the exact sign test comes out below
+  alpha in the fine-tuned model's favour, if it keeps winning at that rate (exact binomial sums,
+  at least `min_non_tied_pairs`);
+- the test items that would take at the share of ties so far (at least `min_test_items`).
+
+Above 1000 pairs it says the lead is too small to confirm. It's a planning estimate from the
+reviews so far, not a criterion; "rough" is added below 10 decided pairs. Rejections that more
+items can't fix (a category losing badly, dropping checks or general coding) get no hint. To get
+more test items, give the test split a larger share when you build the dataset.
 
 **Word overlap.** `report.md` and `metrics.json` (`reference_overlap`) give the mean token F1
 between each model's answers and the approved answers. It measures similarity of wording, not

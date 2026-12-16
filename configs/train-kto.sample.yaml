@@ -1,5 +1,6 @@
 # Sample KTO training config: learns from approved answers and from answers rejected in Review.
-# Needs a dataset built with `preference: {kto_undesirable_from_rejected: true}` and a batch size
+# Needs a dataset built with `preference: {kto_undesirable_from_rejected: true}` (and/or
+# `kto_undesirable_from_evaluations: [<evaluation IDs>]`, answers lost in blind review) and a batch size
 # of at least 2. Works best after a supervised (SFT) run: set init_from_run to that run's ID.
 # Transformers + PEFT only (MLX has no KTO).
 kind: train

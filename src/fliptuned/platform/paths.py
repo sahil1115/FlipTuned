@@ -98,6 +98,12 @@ def remove_tree(path: Path) -> None:
     _retry(lambda: shutil.rmtree(path))
 
 
+def replace_file(src: Path, dst: Path) -> None:
+    """Move file ``src`` over ``dst`` in one step (readers see the old or the new file, never
+    half of one), retrying while Windows briefly holds ``dst`` open."""
+    _retry(lambda: os.replace(src, dst))
+
+
 def replace_dir(src: Path, dst: Path) -> None:
     """Move folder ``src`` to ``dst``, replacing ``dst``. The old folder is renamed aside first,
     so a failure never leaves ``dst`` half-deleted; leftovers are named ``.old-<name>-<id>``."""

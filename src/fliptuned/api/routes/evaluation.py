@@ -55,6 +55,11 @@ def list_evaluations(run_id: str, request: Request):
     return evaluation.list_evaluations(home_of(request), run_id)
 
 
+@router.get("/evaluations", response_model=list[evaluation.EvaluationInfo])
+def list_all_evaluations(request: Request):
+    return evaluation.list_evaluations(home_of(request))
+
+
 @router.get("/evaluations/{evaluation_id}", response_model=evaluation.EvaluationInfo)
 def get_evaluation(evaluation_id: str, request: Request):
     return evaluation.get_evaluation(home_of(request), evaluation_id)

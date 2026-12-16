@@ -156,21 +156,32 @@ failure, and accepts `--home` (default `~/.fliptuned`, or `FLIPTUNED_HOME`).
 | `doctor [--suggest-install]` | Machine, accelerator, installed packages, chosen backend and why |
 | `status` | Datasets, runs, active job, latest verdicts, disk use |
 | `scan <dir>` | Counts and types of files in a folder, without reading their content |
-| `ingest --config <file>` | CSV / XLSX / Markdown / TXT → normalized records, with quality and privacy flags |
+| `ingest --config <file>` | CSV / XLSX / JSONL / Markdown / TXT → normalized records, with quality and privacy flags |
 | `data-audit [--processed <dataset>]` | Statistics about the records or a built dataset |
 | `review export --out <file>` / `review import <file>` | Approve or reject records in a spreadsheet |
 | `review decide --set <decision> [--source …] [--status …] [--flag …] [--category …] --yes` | Approve, reject or reset every matching record at once (without `--yes`, only counts) |
 | `build-dataset --config <file>` / `validate-dataset <dataset>` | Grouped train/valid/test splits |
 | `models list` | The model catalog and what fits on this machine (estimates) |
-| `train --config <file> [--dry-run]` | Preflight checks, then LoRA training as a job |
+| `train --config <file> [--dry-run] [--then-evaluate]` | Preflight checks, then LoRA training as a job; `--then-evaluate` generates the evaluation answers right after (also on `jobs resume`) |
 | `retrain <run> [--yes]` | Train a run again on your latest approved data with exactly the same settings (without `--yes`, only what changed) |
 | `configs list \| show <name> \| duplicate <name> <new>` | Saved, versioned training configs |
 | `sources list` / `sources delete <name> --confirm <name>` | List data sources; permanently delete one with its ingested records, uploads and review decisions |
 | `jobs list \| follow <job> \| cancel <job> \| resume <run> \| selftest` | Background jobs |
 | `evaluate --run <run>` / `--score <sheet>` / `--baseline-only --dataset <dataset>` | Base vs fine-tuned, blind review, verdict |
 | `chat --run <run> [--base] [--prompt "..."]` | Talk to the model (weights only, nothing logged) |
-| `export --run <run> [--merge]` | Adapter + metadata; optionally a merged standalone model |
+| `export --run <run> [--merge] [--gguf f16\|q8_0]` | Adapter + metadata; optionally a merged standalone model, and a GGUF file with an Ollama Modelfile |
 | `serve [--port 8765] [--no-browser]` | The local web app and API on 127.0.0.1 only |
+
+**JSONL files** (`.jsonl`, one JSON object per line) are read two ways:
+
+- lines with your own keys go through a mapping like CSV columns, with keys in place of column
+  names (`columns: {question: prompt, answer: completion}`); a list of tags becomes the tags;
+- chat lines, `{"messages": [{"role": "user", ...}, {"role": "assistant", ...}]}`, and plain
+  `{"prompt": ..., "completion": ...}` lines need no mapping. System messages are ignored, because
+  FlipTuned trains with its own fixed system prompt.
+
+A line that isn't a JSON object, or a conversation with more than one user turn, is reported with
+its line number and counted under rows not ingested, never dropped silently.
 
 The whole pipeline on the synthetic fixtures (every line was run in a fresh `./.dev-home` on Windows 11
 CPU, about 25 minutes in all, most of it the evaluation's generation):
@@ -221,7 +232,8 @@ uv run fliptuned train --config configs/train.sample.yaml --dry-run --home ./.de
 - **doctor:** OS, CPU, RAM, accelerator, packages, disk space for the app home and the model cache,
   which backend will be used and why, and warnings (e.g. Windows long paths).
 - **data-audit:** numbers only, never text: records by status, length percentiles, quality flags,
-  privacy findings by type, duplicates; for a dataset, per-split sizes and token lengths.
+  privacy findings by type, duplicates; for a dataset, per-split sizes, token lengths and
+  reworded-copy pairs.
 - **Preflight:** dataset, system prompt, model, backend, memory (estimate), CPU size limit, model
   files, disk, the chat-template test on real training examples, the update count and a CPU time
   estimate. Training doesn't start while any check fails.
@@ -290,7 +302,12 @@ The verdict is `accepted`, `rejected` or `inconclusive`, from an exact sign test
 the evaluate config (at least 50 test items, every pair reviewed, at least 20 non-tied pairs, no
 category losing badly, automatic checks and general coding not dropping more than allowed).
 `report.md` lists every input to it. With fewer than 50 test items (as with the fixtures) the verdict
-is always `inconclusive`. Falling training loss alone doesn't mean the model got better. Details:
+is always `inconclusive`. When the fine-tuned model is ahead but the evidence is too thin, the result
+says roughly how many test items a clear verdict would need. You can add your own test questions
+(without answers) to an evaluation; ones already in the dataset are refused. To check whether you
+needed to fine-tune at all, give the base model your own system prompt (`base_system_prompt`) and
+see whether the fine-tuned model still wins. A few pairs are shown twice with A and B swapped, so the
+result can say how consistent your judging was. Falling training loss alone doesn't mean the model got better. Details:
 [docs/evaluation.md](docs/evaluation.md).
 
 ![Evaluation results](docs/screenshots/phase-13/evaluation-results.png)
@@ -303,6 +320,7 @@ uv run fliptuned chat --run <run_id> --prompt "How do I ...?" --home ./.dev-home
 uv run fliptuned chat --run <run_id> --base --prompt "How do I ...?" --home ./.dev-home   # the base model
 uv run fliptuned export --run <run_id> --home ./.dev-home                # adapter + metadata
 uv run fliptuned export --run <run_id> --merge --home ./.dev-home        # also a merged standalone model
+uv run fliptuned export --run <run_id> --gguf q8_0 --home ./.dev-home    # also GGUF + Ollama Modelfile
 ```
 
 Chat sends the model only the fixed system prompt (the one it was trained with) and your
@@ -314,7 +332,31 @@ An export holds the adapter, the training config, the run metadata and `export.j
 and exact revision, license, backend, chat-template settings and the exact system prompt to use).
 `--merge` adds `merged/`, a standalone model, and compares five greedy answers before and after
 merging (`merge_check.json`). QLoRA runs are merged into the full-precision base, so their answers can
-differ slightly; the check shows by how much.
+differ slightly; the check shows by how much. On Transformers + PEFT it also measures drift on the
+adapter's own answer tokens: how often the merged model's top token is still the same, and the
+largest change in a token's log-probability. A greedy answer can split at a near-tie while both
+numbers stay tiny; real drift moves them. The Runs screen shows both under each merged export.
+
+**Run it in Ollama, llama.cpp or LM Studio.** `--gguf f16` (16-bit, closest to your model) or
+`--gguf q8_0` (8-bit, about half the size) also writes the merged model as one GGUF file in `gguf/`,
+with an Ollama `Modelfile` next to it. In the web app it's **Export for Ollama** on the Runs screen,
+which shows the command to copy. Then:
+
+```text
+ollama create fliptuned-<run-name> -f "<export folder>/gguf/Modelfile"
+ollama run fliptuned-<run-name>
+```
+
+The Modelfile holds the exact system prompt the model was trained with, a chat template that
+FlipTuned checks renders exactly like the model's own, and greedy decoding (the same as FlipTuned's
+chat). If the system prompt has characters Ollama's Modelfile format would change (tabs, carriage
+returns), it's left out with a note: send it with each request instead. The GGUF file's own chat
+template has the model's template options built in (Qwen3: thinking off), so llama.cpp and LM Studio
+build the same prompt; recent Ollama versions (0.40) use that template too, older ones the
+Modelfile's. FlipTuned writes GGUF itself (with llama.cpp's `gguf` Python package), so no
+llama.cpp tools are needed; smaller types such as `Q4_K_M` need llama.cpp's `llama-quantize` on the
+f16 file. Supported: the Qwen2.5 and Qwen3 models in the catalog (not Qwen3.5 yet). On a Mac, the
+MLX merge is done unquantized when GGUF is asked for.
 
 ## 10. Retraining
 
@@ -396,16 +438,16 @@ uv run playwright install chromium             # once, for the end-to-end tests
 uv run pytest -m e2e                           # Playwright against a real server
 ```
 
-Results for v0.5.10 (2026-12-15):
+Results for v0.5.11 (2026-12-16):
 
 | Check | Windows 11, CPU (`hf_peft`) | macOS, Apple Silicon (`mlx`) | Linux, NVIDIA T4 on Kaggle (`hf_peft` CUDA) |
 |---|---|---|---|
 | `ruff check .` | passed | not run | not run |
-| `pytest` (offline suite) | 508 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
-| `pytest -m tiny` | 16 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). Intermittent before v0.5.9: `test_full_workflow_in_the_ui` sometimes timed out reaching the Preflight screen (3 of 8 full runs from 2026-11-18, and once in an `e2e` run on 2026-12-12). v0.5.9 makes the test wait for each screen and keep evidence if it fails again; not seen since (3 full `e2e` runs) | not run | 14 passed (without the browser tests) |
+| `pytest` (offline suite) | 611 passed, 2 skipped (symlinks need Developer Mode) | not run | 469 passed, 3 skipped (Windows-only tests; Node not installed) |
+| `pytest -m tiny` | 18 passed (CPU training → cancel → resume → evaluate → chat → merge, sampling with a seed, plus the UI flows marked `tiny`). The first run had 1 failure: the evaluation test still expected 14 review rows, before the 2 consistency repeats; the test was updated and passed on rerun. `test_full_workflow_in_the_ui` timed out intermittently before v0.5.9; not seen since | not run | 14 passed (without the browser tests) |
 | `pytest -m cuda` | skipped (no GPU) | not run | 2 passed (load + generate; training job with cancel and resume) |
 | `pytest -m "mlx or slow"` | not rerun since v0.1.0 (6 passed, 5 skipped; MLX needs Apple Silicon) | not run | not run |
-| Web lint / Vitest / build | passed / 118 passed / passed | not run | not run |
+| Web lint / Vitest / build | passed / 132 passed / passed | not run | not run |
 | `pytest -m e2e` | 4 passed, 1 skipped (the MLX variant: needs Apple Silicon) | not run | not run |
 
 Real fine-tuning on the Kaggle T4 (synthetic fixtures only, `scripts/kaggle_t4_check.py`, see
@@ -414,6 +456,16 @@ was installed) trained 28 updates in 82 s, peak GPU memory 0.95 GB; `qwen2.5-cod
 4-bit trained 28 updates in 105 s, peak 2.0 GB. Chat and the merged export (with its before/after
 check) passed. Evaluation was still running when the check's 6-minute step limit stopped it: 27 of
 50 answers, about 13 s per answer of up to 512 tokens with the 4-bit model.
+
+GGUF + Ollama export (2026-12-16, `scripts/ollama_check.py` on a Kaggle CPU notebook, Linux,
+Ollama 0.40.22, synthetic prompts only): `ollama create` accepted the GGUF files of
+`qwen2.5-coder-0.5b` (f16 and q8_0) and `qwen3-0.6b` (f16). For all 9 questions Ollama's prompt had
+the same number of tokens as FlipTuned's, system prompt included. Greedy answers matched
+Transformers on the original weights in 3 of 3 for Qwen3 and 1 of 3 for Qwen2.5 (both types); the
+other two split 45–62 characters in, where the original model's top two choices were within
+0.07–0.15 logits (16-bit arithmetic decides a near-tie differently). The tiny test model exports and
+imports, but llama.cpp can't run it (its 2-number attention heads break an alignment check). Not
+run: Ollama on Windows and macOS, LM Studio, llama.cpp on its own, and the MLX merge for GGUF.
 
 Added in v0.4.0 (DoRA, rsLoRA, multi-task, KTO, GRPO): unit tests passed. KTO and GRPO on the
 Kaggle T4 (2026-12-11, `scripts/kaggle_t4_check.py --suite methods`, `qwen2.5-coder-0.5b`, fp16):
@@ -441,6 +493,40 @@ Development and tests use `./.dev-home` or pytest temp folders, never `~/.fliptu
 
 ## Changelog
 
+- **v0.5.11** (2026-12-16): Ollama export, safer splits and evaluations you can trust more.
+  - **Export for Ollama:** `fliptuned export --gguf f16|q8_0` and **Export for Ollama** on the Runs
+    screen write the merged model as one GGUF file with an Ollama Modelfile (the exact system
+    prompt, a chat template checked to render like the model's own, greedy decoding). The Runs
+    screen shows the `ollama create` command with a copy button. Qwen2 and Qwen3 models only.
+  - **Merge drift as numbers:** the merge check also scores the adapter's own answers with the
+    adapter and the merged model: how often the top token agrees, and the mean and largest change
+    in log-probability. Shown on the Runs screen and by the CLI (Transformers + PEFT; MLX reports
+    it as not measured).
+  - **Near-duplicate questions share a group:** reworded copies (character 5-gram similarity of at
+    least `near_duplicate_threshold`, default 0.65) are kept in one split, so a copy can't be in
+    training while its twin is in the test set. They are never removed; the build lists them in
+    `near_duplicates.json` and Review can show each cluster.
+  - **JSONL import:** `.jsonl` files are a fifth input format. Lines with their own keys use the
+    column mapping; chat lines (`messages`: user, assistant) and `prompt`/`completion` lines need
+    none. Bad lines and multi-turn conversations are reported by line number.
+  - **Answers lost in blind review become KTO examples:**
+    `preference.kto_undesirable_from_evaluations` turns each pair the base model won into an
+    undesirable example for that question, and pins those questions to training.
+  - **NEFTune and LoRA+** (Transformers + PEFT): `training.hf_peft.neftune_noise_alpha` and
+    `training.hf_peft.loraplus_lr_ratio`, off by default, under Advanced on the Training screen.
+  - **Train, then evaluate:** `fliptuned train --then-evaluate` (and a Preflight checkbox) starts
+    the evaluation as its own job once training succeeds.
+  - **How much more evidence a verdict needs:** when the fine-tuned model is ahead but there is too
+    little evidence, the result says about how many pairs with a winner, and test items, would give
+    an 80% chance of a clear result.
+  - **Your own test questions:** `extra_questions` adds questions without approved answers to an
+    evaluation (a text box on the Evaluation screen). A question that repeats or rewords a dataset
+    question is refused before the job starts.
+  - **Did you need to fine-tune?** `base_system_prompt` lets the base model answer with a system
+    prompt you write, so the verdict compares fine-tuning with a well-prompted base model.
+  - **Judging consistency:** by default 3 pairs come back at the end of the blind review with A and
+    B swapped. Only the first judgement counts; the result says how many repeats got the same
+    result. A 14-item evaluation now has 16 pairs to review.
 - **v0.5.10** (2026-12-15): judge the blind pairs on the dashboard.
   - The dashboard could say "Your model is ready" while its own card said "0 of 16 test answers
     judged", and finishing meant leaving for the Evaluation screen. Now, while your newest model's

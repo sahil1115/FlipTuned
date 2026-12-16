@@ -52,6 +52,7 @@ export function Review() {
   const [flag, setFlag] = useState("");
   const [category, setCategory] = useState("");
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [cluster, setCluster] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
@@ -69,6 +70,7 @@ export function Review() {
     flag: flag.trim() || null,
     category: category.trim() || null,
     only_duplicates: onlyDuplicates,
+    duplicate_cluster: cluster,
     include_source_blocks: false,
   };
   const records = useQuery({
@@ -259,8 +261,16 @@ export function Review() {
                 checked={onlyDuplicates}
                 onChange={(e) => changeFilter(() => setOnlyDuplicates(e.target.checked))}
               />
-              Only duplicate clusters
+              Only duplicates (same or reworded question)
             </label>
+            {cluster && (
+              <span className="flex items-center gap-2 text-sm">
+                Showing one duplicate cluster
+                <Button variant="secondary" onClick={() => changeFilter(() => setCluster(null))}>
+                  Show all again
+                </Button>
+              </span>
+            )}
           </div>
         </div>
       </Card>
@@ -407,7 +417,12 @@ export function Review() {
 
         <Card title="Record">
           {detail ? (
-            <RecordDetail item={detail} busy={busy} onDecide={decideOpen} />
+            <RecordDetail
+              item={detail}
+              busy={busy}
+              onDecide={decideOpen}
+              onShowCluster={cluster === detail.duplicate_cluster ? undefined : (c) => changeFilter(() => setCluster(c))}
+            />
           ) : (
             <p className="text-sm">Select a record to read it.</p>
           )}
@@ -421,10 +436,12 @@ function RecordDetail({
   item,
   busy,
   onDecide,
+  onShowCluster,
 }: {
   item: Schemas["ReviewItem"];
   busy: boolean;
   onDecide: (status: Decision) => void;
+  onShowCluster?: (cluster: string) => void;
 }) {
   const decidable = item.record_type === "qa_pair" && item.status !== "quarantined";
   return (
@@ -474,7 +491,21 @@ function RecordDetail({
           </ul>
         </div>
       )}
-      {item.duplicate_cluster && <p>Duplicate cluster: {item.duplicate_cluster}</p>}
+      {item.duplicate_cluster && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p>
+            {item.duplicate_kind === "near"
+              ? "Similar questions: other records are worded almost the same (a reworded copy, or one template with a word changed). Datasets keep them in the same split (unless your own group or thread columns say otherwise), so a copy can't inflate test results; reject any that add nothing."
+              : "Duplicate: other records ask the same question."}{" "}
+            <span className="font-mono text-xs">({item.duplicate_cluster})</span>
+          </p>
+          {onShowCluster && (
+            <Button variant="secondary" onClick={() => onShowCluster(item.duplicate_cluster as string)}>
+              Show only this cluster
+            </Button>
+          )}
+        </div>
+      )}
       {decidable ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button disabled={busy} onClick={() => onDecide("approved")}>

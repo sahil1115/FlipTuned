@@ -80,4 +80,46 @@ def test_tiny_merge_export(trained) -> None:
     assert any(merged.glob("*.safetensors")) and (merged / "tokenizer_config.json").exists()
     assert result.merged_precision == "fp32" and result.check is not None
     assert result.check.prompts == 5
+    # fp32 on CPU: merging is exact up to rounding, so the teacher-forced drift is tiny.
+    check = result.check
+    assert check.scored_tokens > 0 and check.top_token_agreement is not None
+    assert check.max_logprob_change is not None and check.max_logprob_change < 1e-3
     print(f"\nmerge check: {result.check.identical} of 5 identical; notes: {result.notes}")
+
+
+@pytest.mark.tiny
+def test_tiny_gguf_export_reads_back_like_the_merged_model(trained) -> None:
+    """The GGUF file, read back by Transformers' own GGUF loader (independent of FlipTuned's
+    writer), gives the merged model's logits and the same tokens; the Modelfile carries the
+    run's exact system prompt and a ChatML template."""
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    home, run_id = trained
+    start = export.export_run(
+        export.ExportRequest(home=str(home), run_id=run_id, gguf="f16"), detach=False
+    )
+    assert jobs_service.run_inline(str(home), start.job.id).status == "succeeded"
+    result = jobs_service.job_result(str(home), start.job.id, export.ExportResult)
+    assert result.gguf is not None and result.gguf.has_template and result.gguf.has_system
+    gguf_file = Path(result.gguf.file)
+    merged = Path(result.merged_path)
+
+    reference = AutoModelForCausalLM.from_pretrained(merged, dtype=torch.float32)
+    back = AutoModelForCausalLM.from_pretrained(
+        gguf_file.parent, gguf_file=gguf_file.name, dtype=torch.float32
+    )
+    text = "def read(path):\n    return open(path).read()  # héllo 世界 🚀"
+    tokenizer = AutoTokenizer.from_pretrained(merged)
+    back_tokenizer = AutoTokenizer.from_pretrained(gguf_file.parent, gguf_file=gguf_file.name)
+    assert back_tokenizer.encode(text) == tokenizer.encode(text)
+    ids = torch.tensor([tokenizer.encode(text)])
+    with torch.no_grad():
+        a, b = reference(ids).logits, back(ids).logits
+    assert float((a - b).abs().max()) < 1e-2
+    assert torch.equal(a.argmax(-1), b.argmax(-1))
+
+    plan = yaml.safe_load((AppPaths(home).runs / run_id / "run_plan.json").read_text("utf-8"))
+    modelfile = (gguf_file.parent / "Modelfile").read_text(encoding="utf-8")
+    assert f'SYSTEM """{plan["system_prompt"]}"""' in modelfile
+    assert "{{- range .Messages }}<|im_start|>{{ .Role }}" in modelfile

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { api, rawFetch, type Schemas, unwrap } from "../api/client";
 import { useReportError } from "../App";
+import { CopyButton } from "../components/CopyButton";
 import { JobProgress } from "../components/JobProgress";
 import { RetrainSection } from "../components/Retrain";
 import { Badge, Button, Card, ErrorPanel, Field, inputClass, Spinner, statusTone } from "../components/ui";
@@ -248,6 +249,42 @@ function size(bytes: number): string {
   return `${bytes} B`;
 }
 
+type GgufType = "f16" | "q8_0";
+
+// What to run to use a GGUF export in Ollama: the exact commands, with a copy button.
+/** The merged model against base + adapter: identical greedy answers, and teacher-forced drift. */
+function MergeCheckLine({ check }: { check: Schemas["MergeCheckSummary"] }) {
+  const drift =
+    check.top_token_agreement != null && check.max_logprob_change != null
+      ? ` Top token unchanged at ${(check.top_token_agreement * 100).toFixed(1)}% of answer tokens; largest log-probability change ${check.max_logprob_change.toFixed(4)}.`
+      : "";
+  return (
+    <p className="text-xs text-slate-600 dark:text-slate-400">
+      Merge check: {check.identical} of {check.prompts} answers identical to base + adapter.{drift}
+    </p>
+  );
+}
+
+function OllamaSteps({ gguf }: { gguf: Schemas["GgufExport"] }) {
+  return (
+    <div className="ml-2 space-y-1 border-l-2 border-sky-500 pl-3" aria-label="Use it in Ollama">
+      <p>
+        GGUF file <span className="font-mono text-xs break-all">{gguf.file}</span> ({(gguf.size_bytes / 1024 ** 3).toFixed(2)} GB).
+        To add it to Ollama, run:
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="rounded bg-slate-100 px-2 py-1 font-mono text-xs break-all dark:bg-slate-800">{gguf.ollama_command}</code>
+        <CopyButton text={gguf.ollama_command} label="Copy the command" />
+      </div>
+      <p>
+        Then chat with <code className="font-mono text-xs">ollama run {gguf.ollama_name}</code>. It answers greedily, as FlipTuned does.
+      </p>
+      {!gguf.has_system && <p className="text-amber-800 dark:text-amber-300">The Modelfile has no system prompt; send it with each request.</p>}
+      {!gguf.has_template && <p className="text-amber-800 dark:text-amber-300">The Modelfile has no chat template; Ollama picks one itself.</p>}
+    </div>
+  );
+}
+
 function RunDetail({ runId, run }: { runId: string; run: Run | undefined }) {
   const client = useQueryClient();
   const report = useReportError();
@@ -261,12 +298,18 @@ function RunDetail({ runId, run }: { runId: string; run: Run | undefined }) {
     refetchInterval: 5_000,
   });
   const [mergeJob, setMergeJob] = useState<string | null>(null);
+  const [ggufType, setGgufType] = useState<GgufType>("f16");
   const refresh = () => {
     for (const key of [["history"], ["artifacts", runId], ["exports", runId]]) void client.invalidateQueries({ queryKey: key });
   };
   const exportRun = useMutation({
-    mutationFn: (merge: boolean) =>
-      unwrap(api.POST("/api/runs/{run_id}/exports", { params: { path: { run_id: runId } }, body: { merge, allow_download: false } })),
+    mutationFn: (kind: "adapter" | "merged" | "gguf") =>
+      unwrap(
+        api.POST("/api/runs/{run_id}/exports", {
+          params: { path: { run_id: runId } },
+          body: { merge: kind !== "adapter", gguf: kind === "gguf" ? ggufType : null, allow_download: false },
+        }),
+      ),
     onSuccess: (started) => {
       if (started.job) setMergeJob(started.job.id);
       refresh();
@@ -348,25 +391,41 @@ function RunDetail({ runId, run }: { runId: string; run: Run | undefined }) {
           <h3 className="font-semibold">Export</h3>
           <p className="text-slate-600 dark:text-slate-400">
             The adapter export copies the adapter with its metadata and base-model reference. A merged model is a standalone
-            copy of base + adapter, checked against the adapter on 5 prompts; it runs as a job.
+            copy of base + adapter, checked against the adapter on 5 prompts; it runs as a job. The Ollama export adds one
+            GGUF file and a Modelfile with your system prompt, to run the model in Ollama, llama.cpp or LM Studio.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => exportRun.mutate(false)} disabled={!finished || exportRun.isPending}>
+          <div className="flex flex-wrap items-end gap-2">
+            <Button variant="secondary" onClick={() => exportRun.mutate("adapter")} disabled={!finished || exportRun.isPending}>
               Export the adapter
             </Button>
-            <Button variant="secondary" onClick={() => exportRun.mutate(true)} disabled={!finished || exportRun.isPending || !!mergeJob}>
+            <Button variant="secondary" onClick={() => exportRun.mutate("merged")} disabled={!finished || exportRun.isPending || !!mergeJob}>
               Export a merged model
             </Button>
           </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="GGUF weights" htmlFor="gguf-type">
+              <select id="gguf-type" className={inputClass} value={ggufType} onChange={(e) => setGgufType(e.target.value as GgufType)}>
+                <option value="f16">16-bit (closest to your model)</option>
+                <option value="q8_0">8-bit (about half the size)</option>
+              </select>
+            </Field>
+            <Button variant="secondary" onClick={() => exportRun.mutate("gguf")} disabled={!finished || exportRun.isPending || !!mergeJob}>
+              Export for Ollama
+            </Button>
+          </div>
           {!finished && <p>Only finished runs can be exported.</p>}
-          {mergeJob && <JobProgress jobId={mergeJob} label="Merging" />}
+          {mergeJob && <JobProgress jobId={mergeJob} label="Exporting" />}
           {exports.data && exports.data.length > 0 && (
             <ul className="space-y-0.5" aria-label="Exports">
               {exports.data.map((e) => (
-                <li key={e.id} className="flex flex-wrap items-center gap-2">
-                  <Badge tone={statusTone(e.status)}>{e.status}</Badge>
-                  <span>{e.kind}</span>
-                  <span className="font-mono text-xs">{e.path}</span>
+                <li key={e.id} className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={statusTone(e.status)}>{e.status}</Badge>
+                    <span>{e.gguf_type !== "none" ? `merged + GGUF (${e.gguf_type})` : e.kind}</span>
+                    <span className="font-mono text-xs break-all">{e.path}</span>
+                  </div>
+                  {e.check && <MergeCheckLine check={e.check} />}
+                  {e.gguf && <OllamaSteps gguf={e.gguf} />}
                 </li>
               ))}
             </ul>

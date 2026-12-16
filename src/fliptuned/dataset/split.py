@@ -7,11 +7,15 @@ same chance of landing in each partition, so valid and test are not left with on
 Single-group moves and two-group swaps then pull the shares towards the targets until nothing
 improves. The search is greedy, not exhaustive: a failure means no split within ``tolerance``
 was found.
+
+``pinned`` groups always go to train and are never moved (questions whose fine-tuned answers
+became KTO training examples must not be test material). They fill the start of the train range;
+with none pinned the split is exactly what it was before pinning existed.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 
 from fliptuned.errors import ExitCode, FlipTunedError
@@ -51,6 +55,7 @@ def split_groups(
     ratios: Mapping[str, float],
     seed: int,
     tolerance: float = DEFAULT_TOLERANCE,
+    pinned: Collection[str] = (),
 ) -> SplitResult:
     total = sum(sizes.values())
     if total < len(PARTITIONS) or len(sizes) < len(PARTITIONS):
@@ -58,14 +63,18 @@ def split_groups(
             f"Not enough approved records to split: {total} record(s) in {len(sizes)} group(s).",
             hint="Approve more records (fliptuned review export / review import), then build again.",
         )
-    order = sorted(sizes, key=lambda k: group_order_key(seed, k))
+    fixed = set(pinned) & set(sizes)
+    order = sorted((k for k in sizes if k not in fixed), key=lambda k: group_order_key(seed, k))
     bounds, running = [], 0.0
     for p in PARTITIONS:
         running += ratios[p]
         bounds.append(running * total)
     counts = dict.fromkeys(PARTITIONS, 0)
     assignment: dict[str, str] = {}
-    position = 0
+    for key in sorted(fixed):
+        assignment[key] = "train"
+        counts["train"] += sizes[key]
+    position = counts["train"]
     for key in order:
         midpoint = position + sizes[key] / 2
         index = next((i for i, b in enumerate(bounds) if midpoint < b), len(PARTITIONS) - 1)

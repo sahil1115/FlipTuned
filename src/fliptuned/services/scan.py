@@ -1,12 +1,14 @@
 """``scan``: inspect a raw folder without parsing record content (SPEC §6).
 
-Reads only file metadata, CSV/XLSX header rows, and bytes for the UTF-8 check. The result
+Reads only file metadata, CSV/XLSX header rows, the keys of the first JSONL object, and
+bytes for the UTF-8 check. The result
 includes file and column names for the local UI; the CLI renders counts only.
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
 
@@ -86,7 +88,11 @@ class ScanResult(BaseModel):
     by_type: dict[str, TypeStats]
     tabular: list[TabularFile]
     text_files: list[str] = Field(
-        default_factory=list, description="Markdown and TXT files (paths relative to root)."
+        default_factory=list,
+        description=(
+            "Files read without a column mapping (paths relative to root): Markdown, TXT, and "
+            "JSONL files whose first line is a chat object."
+        ),
     )
     unreadable_files: list[str]
     encoding_problems: list[EncodingProblem]
@@ -144,8 +150,10 @@ def scan_folder(request: ScanRequest) -> ScanResult:
                 tabular.append(_csv_headers(path, rel))
             elif fmt is SourceFormat.XLSX:
                 tabular.extend(_xlsx_headers(path, rel))
+            elif fmt is SourceFormat.JSONL and (keyed := _jsonl_keys(path, rel)) is not None:
+                tabular.append(keyed)
             else:
-                text_files.append(rel)
+                text_files.append(rel)  # Markdown, TXT and chat-style JSONL
         except Exception:  # noqa: BLE001 - one unreadable file must not stop the scan
             unreadable.append(rel)
 
@@ -191,6 +199,25 @@ def scan_counts(result: ScanResult) -> dict[str, int]:
         "unreadable_files": len(result.unreadable_files),
         "encoding_problems": len(result.encoding_problems),
     }
+
+
+def _jsonl_keys(path: Path, rel: str) -> TabularFile | None:
+    """Keys of the first object, mapped like CSV headers; ``None`` for chat files.
+
+    Chat files (a ``messages`` list per line) need no mapping. ``prompt``/``completion``
+    files are mapped like any keyed file, so their other keys (id, tags, ...) are kept.
+    Files whose first line isn't an object are listed as text files too, so ingest reports
+    each bad line.
+    """
+    with open(path, encoding="utf-8-sig", errors="replace") as handle:
+        first = next((line for line in handle if line.strip()), "")
+    try:
+        obj = json.loads(first)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict) or "messages" in obj:
+        return None
+    return _tabular(rel, None, list(obj))
 
 
 def _csv_headers(path: Path, rel: str) -> TabularFile:

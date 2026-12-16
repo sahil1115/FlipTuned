@@ -9,6 +9,9 @@ split:
   test: 0.1
 seed: 42
 max_seq_length: 1024
+# Reworded copies of a question (character 5-gram overlap >= this, 0-1) share a group, so they
+# land in the same split; listed in near_duplicates.json. Remove the value (null) to turn it off.
+near_duplicate_threshold: 0.65
 thresholds:
   min_train_examples_warn: 200
   min_test_examples_conclusive: 50

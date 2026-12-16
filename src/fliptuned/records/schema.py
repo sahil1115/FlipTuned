@@ -24,12 +24,15 @@ class ExtractionMethod(StrEnum):
     TEXT_DELIMITERS = "text_delimiters"
     MARKDOWN_BLOCK = "markdown_block"
     TEXT_BLOCK = "text_block"
+    JSONL_KEY_MAPPING = "jsonl_key_mapping"
+    JSONL_MESSAGES = "jsonl_messages"
 
 
 class GroupSource(StrEnum):
     EXPLICIT_COLUMN = "explicit_column"
     THREAD = "thread"
     DUPLICATE_CLUSTER = "duplicate_cluster"
+    NEAR_DUPLICATE_CLUSTER = "near_duplicate_cluster"
     SINGLETON = "singleton"
     SOURCE_FILE = "source_file"
 
@@ -64,7 +67,7 @@ class SourceLocator(BaseModel):
 
     sheet: str | None = None
     row: int | None = Field(default=None, description="Spreadsheet/CSV row, 1-based, header = 1.")
-    line: int | None = Field(default=None, description="Markdown/TXT line, 1-based.")
+    line: int | None = Field(default=None, description="Markdown/TXT/JSONL line, 1-based.")
     page: int | None = None
     heading: str | None = None
 

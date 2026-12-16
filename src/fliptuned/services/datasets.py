@@ -1,8 +1,8 @@
 """``build-dataset`` and ``validate-dataset`` (SPEC §10; synchronous here, a job from Phase 5).
 
 A build writes ``<app_home>/datasets/<dataset_id>/``: ``train/valid/test.jsonl`` (canonical
-messages), ``index.jsonl`` (IDs and metadata per line), ``exclusions.json``, ``duplicates.json``
-and ``manifest.json``. The dataset ID derives from the name and a fingerprint of every input, so
+messages), ``index.jsonl`` (IDs and metadata per line), ``exclusions.json``, ``duplicates.json``,
+``near_duplicates.json`` and ``manifest.json``. The dataset ID derives from the name and a fingerprint of every input, so
 the same inputs always give the same ID and byte-identical files.
 """
 
@@ -20,8 +20,10 @@ from fliptuned.config.app_home import AppPaths
 from fliptuned.config.loader import load_config
 from fliptuned.config.models import DatasetConfig, DatasetMultiTask, DatasetPreference
 from fliptuned.dataset.builder import (
+    LOSS_USED,
     BuildWarning,
     DatasetPlan,
+    JudgedLoss,
     TokenStats,
     canonical_messages,
     plan_dataset,
@@ -33,6 +35,7 @@ from fliptuned.dataset.manifest import (
     INDEX_FILE,
     KTO_UNDESIRABLE_FILE,
     MANIFEST_FILE,
+    NEAR_DUPLICATES_FILE,
     PARTITION_FILES,
     CountInfo,
     DatasetManifest,
@@ -57,7 +60,7 @@ from fliptuned.utils.logging import get_logger
 
 log = get_logger(__name__)
 
-BUILDER_VERSION = "2"
+BUILDER_VERSION = "3"  # 3: near-duplicate questions share a group (2026-12-16)
 
 
 class BuildDatasetRequest(BaseModel):
@@ -116,22 +119,48 @@ def fingerprint(
     tokenizer: dict,
     items: list[tuple[str, Record]],
     builder_version: str = BUILDER_VERSION,
+    losses: list[JudgedLoss] | None = None,
 ) -> str:
     """Hash of everything that shapes the output (record order does not matter).
-    ``builder_version`` lets an older build's fingerprint be recomputed for new data."""
+    ``builder_version`` lets an older build's fingerprint be recomputed for new data. Judged
+    losses (blind-review judgements can change) count only when there are any."""
     records = sorted(sha256_hex(source_id, record.model_dump_json()) for source_id, record in items)
-    payload = {
+    payload: dict[str, Any] = {
         "builder_version": builder_version,
         "config": _fingerprint_config(config),
         "tokenizer": tokenizer,
         "records": records,
     }
+    if losses:
+        payload["judged_losses"] = sorted(
+            sha256_hex(x.evaluation_id, x.source_id, x.record_id, x.question, x.answer)
+            for x in losses
+        )
     return _sha256_bytes(json.dumps(payload, sort_keys=True).encode("utf-8"))
 
 
 def dataset_id_for(name: str, fingerprint_: str) -> str:
     """A dataset's ID: its name plus the fingerprint of everything that shaped it."""
     return f"ds_{sha256_hex(name, fingerprint_)[:12]}"
+
+
+def _preference_counts(plan: DatasetPlan, pref: DatasetPreference) -> dict[str, int]:
+    counts = {"kto_undesirable": len(plan.undesirable)}
+    if pref.kto_undesirable_from_evaluations:
+        counts["from_rejected"] = plan.from_rejected
+        counts["from_judged_losses"] = plan.judged_losses.get(LOSS_USED, 0)
+        counts |= {f"judged_loss_{k}": v for k, v in plan.judged_losses.items() if k != LOSS_USED}
+    return counts
+
+
+def _judged_losses(paths: AppPaths, config: DatasetConfig) -> list[JudgedLoss]:
+    from fliptuned.services.evaluation import judged_losses  # evaluation imports this module
+
+    return [
+        loss
+        for evaluation_id in dict.fromkeys(config.preference.kto_undesirable_from_evaluations)
+        for loss in judged_losses(paths, evaluation_id)
+    ]
 
 
 def build_dataset(request: BuildDatasetRequest) -> BuildDatasetResult:
@@ -144,8 +173,9 @@ def build_dataset(request: BuildDatasetRequest) -> BuildDatasetResult:
         reviewed = load_reviewed(conn, paths, source_ids)
     items = [(r.source_id, r.record) for r in reviewed]
 
+    losses = _judged_losses(paths, config)
     counter = load_token_counter(entry, allow_download=request.allow_download)
-    fingerprint_ = fingerprint(config, counter.identity, items)
+    fingerprint_ = fingerprint(config, counter.identity, items, losses=losses)
     dataset_id = dataset_id_for(config.name, fingerprint_)
     final_dir = paths.datasets / dataset_id
     with connect(paths.db) as conn:
@@ -156,7 +186,7 @@ def build_dataset(request: BuildDatasetRequest) -> BuildDatasetResult:
             hint="Use it as it is, or re-run with --overwrite to rebuild it.",
         )
 
-    plan = plan_dataset(items, config, counter)
+    plan = plan_dataset(items, config, counter, losses)
     manifest = _write(
         paths, final_dir, dataset_id, fingerprint_, config, counter.identity, plan, source_ids
     )
@@ -233,7 +263,8 @@ def _write(
                 ).model_dump(mode="json")
             )
     files[INDEX_FILE] = _jsonl(index)
-    kto = config.preference.kto_undesirable_from_rejected
+    pref = config.preference
+    kto = pref.kto_undesirable_from_rejected or bool(pref.kto_undesirable_from_evaluations)
     if kto:
         files[KTO_UNDESIRABLE_FILE] = _jsonl(
             [
@@ -260,6 +291,18 @@ def _write(
                 "kept_record_id": d.kept_record_id,
             }
             for d in plan.duplicates
+        ]
+    )
+    files[NEAR_DUPLICATES_FILE] = _json(
+        [
+            {
+                "source_id": n.source_id,
+                "record_id": n.record_id,
+                "other_source_id": n.other_source_id,
+                "other_record_id": n.other_record_id,
+                "similarity": n.similarity,
+            }
+            for n in plan.near_duplicates
         ]
     )
 
@@ -294,6 +337,7 @@ def _write(
             partitions={p: len(plan.partitions[p]) for p in PARTITIONS},
             excluded=plan.excluded_by_reason(),
             duplicates=len(plan.duplicates),
+            near_duplicates=len(plan.near_duplicates),
             truncated=sum(1 for e in included if e.truncated),
         ),
         groups=GroupInfo(
@@ -311,7 +355,7 @@ def _write(
             s: _sha256_bytes((source_dir(paths, s) / RECORDS_FILE).read_bytes()) for s in source_ids
         },
         config=config.model_dump(mode="json"),
-        preference={"kto_undesirable": len(plan.undesirable)} if kto else None,
+        preference=_preference_counts(plan, pref) if kto else None,
         files={
             name: FileInfo(
                 sha256=_sha256_bytes(data),

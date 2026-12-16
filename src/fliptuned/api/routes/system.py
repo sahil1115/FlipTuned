@@ -54,7 +54,7 @@ async def upload(
     filename: str = Query(description="Name of the uploaded file."),
     overwrite: bool = Query(default=False),
 ):
-    """Upload one file as the raw request body (.csv, .xlsx, .md or .txt)."""
+    """Upload one file as the raw request body (.csv, .xlsx, .jsonl, .md or .txt)."""
     data = await read_limited(request, sources.upload_limit_bytes(home_of(request)))
     upload_request = sources.UploadRequest(
         home=home_of(request), source=source, filename=filename, overwrite=overwrite

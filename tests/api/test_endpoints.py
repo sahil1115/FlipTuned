@@ -277,6 +277,8 @@ def test_evaluation_endpoints(client: TestClient, home: Path, fake: FakeBackend)
     assert run_job(home, job_id) == "succeeded"
     assert client.get(f"/api/evaluations/{eval_id}").json()["status"] == "ready"
     assert [e["id"] for e in client.get(f"/api/runs/{run_id}/evaluations").json()] == [eval_id]
+    listed = client.get("/api/evaluations").json()
+    assert [(e["id"], e["base_wins"]) for e in listed] == [(eval_id, 0)]
 
     pair = client.get(f"/api/evaluations/{eval_id}/pairs").json()["pair"]
     assert set(pair) == set(evaluation.ReviewPair.model_fields)  # A/B only, no model identity

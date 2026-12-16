@@ -150,7 +150,7 @@ def _counts(records: list[Record], outcome: IngestOutcome) -> IngestCounts:
         skipped_files=outcome.skipped_files,
         blank_rows_skipped=sum(f.blank_rows_skipped for f in outcome.files),
         rows_not_ingested=sum(
-            f.rows_read - f.records for f in outcome.files if f.format in ("csv", "xlsx")
+            f.rows_read - f.records for f in outcome.files if f.format in ("csv", "xlsx", "jsonl")
         ),
     )
 

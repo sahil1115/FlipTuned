@@ -81,3 +81,15 @@ def test_small_but_feasible_dataset() -> None:
     sizes = {f"s{i}": 1 for i in range(12)}
     result = split_groups(sizes, RATIOS, seed=3)
     assert result.counts == {"train": 10, "valid": 1, "test": 1}
+
+
+def test_pinned_groups_stay_in_train() -> None:
+    sizes = _groups()
+    plain = split_groups(sizes, RATIOS, seed=42)
+    assert split_groups(sizes, RATIOS, seed=42, pinned=()).assignment == plain.assignment
+    held_out = sorted(k for k, p in plain.assignment.items() if p != "train")[:6]
+    pinned = split_groups(sizes, RATIOS, seed=42, pinned=[*held_out, "not/a/group"])
+    assert all(pinned.assignment[k] == "train" for k in held_out)
+    assert "not/a/group" not in pinned.assignment
+    assert set(pinned.assignment) == set(sizes)
+    assert all(abs(pinned.shares[p] - RATIOS[p]) <= 0.05 for p in PARTITIONS)

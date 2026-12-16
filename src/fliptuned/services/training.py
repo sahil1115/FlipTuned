@@ -53,6 +53,11 @@ class TrainRequest(BaseModel):
     config_path: str = Field(description="Training config file (YAML).")
     home: str | None = None
     allow_download: bool = Field(default=False, description="Download model files if missing.")
+    then_evaluate: bool = Field(
+        default=False,
+        description="When training finishes, start generating the evaluation answers (base and "
+        "fine-tuned, default evaluate settings) as a job of its own.",
+    )
 
 
 class TrainStart(BaseModel):
@@ -63,11 +68,25 @@ class TrainStart(BaseModel):
     preflight: PreflightResult
 
 
+class FollowUp(BaseModel):
+    """The job a finished training job started next (``then_evaluate``)."""
+
+    type: str = Field(description="'evaluate'.")
+    job_id: str | None = None
+    evaluation_id: str | None = None
+    detached: bool = Field(
+        default=False, description="Running in the background; else queued for the caller."
+    )
+    error: str | None = Field(default=None, description="Why it could not be started.")
+    hint: str | None = None
+
+
 class TrainOutcome(BaseModel):
     run_id: str
     status: str
     result: TrainResult
     metadata_path: str
+    follow_up: FollowUp | None = None
 
 
 class RunInfo(BaseModel):
@@ -225,7 +244,12 @@ def start_training(request: TrainRequest, *, detach: bool) -> TrainStart:
             artifact_format=backend.artifact_format(),
             run_dir=str(run_dir),
         )
-    params = {"run_id": run_id, "allow_download": request.allow_download, "resume": False}
+    params = {
+        "run_id": run_id,
+        "allow_download": request.allow_download,
+        "resume": False,
+        **_then(run_id, request.then_evaluate, request.allow_download),
+    }
     try:
         job = _submit(request.home, JobType.TRAIN, params, detach, run_id=run_id)
     except BaseException:
@@ -252,6 +276,18 @@ class ResumeRequest(BaseModel):
     home: str | None = None
     run_id: str
     allow_download: bool = False
+    then_evaluate: bool = Field(
+        default=False,
+        description="When training finishes, start generating the evaluation answers (base and "
+        "fine-tuned, default evaluate settings) as a job of its own.",
+    )
+
+
+def _then(run_id: str, evaluate: bool, allow_download: bool) -> dict[str, Any]:
+    """The follow-up the worker starts once the training job succeeds (``jobs/handlers.py``)."""
+    if not evaluate:
+        return {}
+    return {"then": {"type": "evaluate", "run_id": run_id, "allow_download": allow_download}}
 
 
 def resume_run(request: ResumeRequest, *, detach: bool) -> TrainStart:
@@ -277,7 +313,12 @@ def resume_run(request: ResumeRequest, *, detach: bool) -> TrainStart:
             f"Run {request.run_id} has no checkpoint to resume from.",
             hint="Start a new run with `fliptuned train --config <file>`.",
         )
-    params = {"run_id": request.run_id, "allow_download": request.allow_download, "resume": True}
+    params = {
+        "run_id": request.run_id,
+        "allow_download": request.allow_download,
+        "resume": True,
+        **_then(request.run_id, request.then_evaluate, request.allow_download),
+    }
     job = _submit(request.home, JobType.TRAIN, params, detach, run_id=request.run_id)
     with connect(paths.db) as conn:
         repositories.update_run(conn, request.run_id, status="queued", from_statuses=RESUMABLE)

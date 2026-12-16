@@ -86,6 +86,8 @@ export function schemaFields(root: JsonSchema, node: JsonSchema = root, prefix =
     }
     const kind = kindOf(prop);
     if (!kind) continue;
+    // A nullable field (`float | None`) keeps its limits on the non-null branch.
+    const bounds = prop.anyOf?.find((n) => n.type !== "null") ?? prop;
     out.push({
       path,
       group: prefix,
@@ -93,11 +95,11 @@ export function schemaFields(root: JsonSchema, node: JsonSchema = root, prefix =
       description: prop.description ?? "",
       ...kind,
       defaultValue: prop.default,
-      minimum: prop.minimum,
-      maximum: prop.maximum,
-      exclusiveMinimum: prop.exclusiveMinimum,
-      exclusiveMaximum: prop.exclusiveMaximum,
-      minLength: prop.minLength,
+      minimum: bounds.minimum,
+      maximum: bounds.maximum,
+      exclusiveMinimum: bounds.exclusiveMinimum,
+      exclusiveMaximum: bounds.exclusiveMaximum,
+      minLength: bounds.minLength,
     });
   }
   return out;

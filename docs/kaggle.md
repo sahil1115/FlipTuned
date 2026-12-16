@@ -76,6 +76,18 @@ trains `qwen2.5-coder-0.5b` in fp16 with the natural mix and with temperature ba
 chat question with `--task`, evaluates 5 test items on both runs and runs the multi-task unit
 tests. On a T4 it took about 15 minutes (2026-12-11).
 
+## GGUF and Ollama export
+
+`scripts/ollama_check.py` checks the GGUF + Modelfile export in a real Ollama. It needs no GPU, so
+run it in a **CPU** notebook (Accelerator: None, Internet on): install Ollama with its official
+script (`curl -fsSL https://ollama.com/install.sh | sh`; Kaggle's image needs `apt-get install -y
+zstd` first), copy the source out of `/kaggle/input` (read-only), run `uv sync --extra cpu`, then
+`uv run python scripts/ollama_check.py --work /kaggle/working/ollama-check --allow-download`. It
+starts its own `ollama serve` on a free port with its own model folder, converts
+`qwen2.5-coder-0.5b` (f16 and q8_0) and `qwen3-0.6b`, and compares Ollama's prompts and greedy
+answers with Transformers'. About 10 minutes (2026-12-16). The same command works on any computer
+with Ollama installed.
+
 ## If something fails
 
 - **`torch sees the GPU` prints `available False`.** FlipTuned's CUDA build of PyTorch uses CUDA 13.0,
